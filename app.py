@@ -218,7 +218,7 @@ def pantalla_login():
 <div class="hero">
   <div class="hero-badge">🚐 PANEL DE FLOTILLA</div>
   <div class="hero-title">Camionetas</div>
-  <div class="hero-sub">Controla tus unidades, las cuentas de tus choferes y el mantenimiento, todo en un solo lugar.</div>
+  <div class="hero-sub">Tu camioneta, tus pagos y el mantenimiento, todo en un solo lugar.</div>
 </div>
 """, unsafe_allow_html=True)
 
@@ -226,10 +226,10 @@ def pantalla_login():
     with izq:
         st.markdown("""
 <div class="feat-grid">
-  <div class="feat"><div class="feat-ico">💵</div><div><b>Pagos con comprobante</b><span>Tus choferes suben la foto y tú apruebas.</span></div></div>
-  <div class="feat"><div class="feat-ico">📊</div><div><b>Saldos al día</b><span>Cuota semanal y lo que debe cada quien.</span></div></div>
-  <div class="feat"><div class="feat-ico">🛢️</div><div><b>Aceite y verificación</b><span>Avisos antes de que se venza.</span></div></div>
-  <div class="feat"><div class="feat-ico">🔧</div><div><b>Reporte de fallas</b><span>Entérate al momento, con foto.</span></div></div>
+  <div class="feat"><div class="feat-ico">💵</div><div><b>Pagos con comprobante</b><span>Sube la foto de cada pago y queda registrado.</span></div></div>
+  <div class="feat"><div class="feat-ico">📊</div><div><b>Saldo al día</b><span>Consulta tu cuota semanal y tus movimientos.</span></div></div>
+  <div class="feat"><div class="feat-ico">🛢️</div><div><b>Aceite y verificación</b><span>Avisos antes de que se venzan.</span></div></div>
+  <div class="feat"><div class="feat-ico">🔧</div><div><b>Reporte de fallas</b><span>Avisa de cualquier problema, con foto.</span></div></div>
 </div>
 """, unsafe_allow_html=True)
     with der:
