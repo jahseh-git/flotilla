@@ -99,7 +99,6 @@ h1, h2, h1 span, h2 span, [data-testid="stHeading"] h1, [data-testid="stHeading"
   background:linear-gradient(120deg,transparent,rgba(255,255,255,.45),transparent); animation:shine 2.8s infinite; }
 .tcard:hover, .feat:hover { box-shadow:0 14px 30px rgba(255,122,26,.25); }
 @keyframes soloFade { from { opacity:0 } to { opacity:1 } }
-@media (prefers-reduced-motion: reduce) { * { animation:none !important; } }
 @media (max-width:700px) {  /* en celular: solo animaciones de entrada, sin efectos continuos */
   .hero, .feat-ico, .stButton > button::after, .stFormSubmitButton > button::after, .hero::after {
     animation:fadeUp .4s ease both !important; }
@@ -158,7 +157,6 @@ h1, h2, h1 span, h2 span, [data-testid="stHeading"] h1, [data-testid="stHeading"
 [data-stale="true"], .stale-element { opacity:0 !important; transition:opacity .15s ease .25s !important; }
 .st-key-burbuja [data-stale="true"], .st-key-burbuja.stale-element, .st-key-nav [data-stale="true"], .st-key-top [data-stale="true"], [data-testid="stSidebar"] [data-stale="true"],
 .st-key-nav.stale-element, .st-key-top .stale-element, [data-testid="stSidebar"] .stale-element { opacity:1 !important; }
-@media (prefers-reduced-motion: reduce) { [class*="st-key-pg-"] { animation:none; } }
 
 /* oculta la barra de Streamlit (Share, estrella, lápiz, GitHub, menú) */
 header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stDecoration"],
@@ -2117,7 +2115,6 @@ css.textContent=`
 #deco-fiesta canvas{position:absolute;top:0;left:0;width:100%;height:130px;
   -webkit-mask-image:linear-gradient(#000 55%,transparent);mask-image:linear-gradient(#000 55%,transparent)}
 #deco-fiesta{bottom:auto !important;height:130px}
-@media (prefers-reduced-motion: reduce){#deco-fiesta canvas{display:none}#deco-fiesta .foco,#deco-fiesta .papel span{animation:none}}
 [data-testid="stMain"] .block-container{padding-top:3rem !important}`;
 raiz.appendChild(css);
 const W=P.innerWidth, movil=W<700;
