@@ -14,10 +14,12 @@ from html import escape as esc
 import hmac
 import os
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 from supabase import create_client
 
 st.set_page_config(page_title="Camionetas", page_icon="🚐", layout="wide")
@@ -74,8 +76,93 @@ h1, h2, h1 span, h2 span, [data-testid="stHeading"] h1, [data-testid="stHeading"
 .pill.ok { background:rgba(46,204,113,.18); color:#5ef0a0; } .pill.warn { background:rgba(255,193,70,.18); color:#FFC046; }
 .pill.bad { background:rgba(255,77,109,.2); color:#ff8095; }
 @media (max-width:700px) { .feat-grid { grid-template-columns:1fr; } .hero-title { font-size:2.2rem; } }
+
+/* ---------- animaciones ---------- */
+@keyframes fadeUp { from { opacity:0; transform:translateY(18px); } to { opacity:1; transform:none; } }
+@keyframes gradMove { 0%{background-position:0% 50%} 50%{background-position:100% 50%} 100%{background-position:0% 50%} }
+@keyframes drive { 0%{transform:translateX(-30px)} 50%{transform:translateX(30px) translateY(-2px)} 100%{transform:translateX(-30px)} }
+@keyframes pulse { 0%,100%{box-shadow:0 0 0 0 rgba(255,77,109,.55)} 50%{box-shadow:0 0 0 8px rgba(255,77,109,0)} }
+@keyframes shine { from{left:-60%} to{left:130%} }
+@keyframes float { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-6px)} }
+.hero { background-size:220% 220% !important; animation:gradMove 9s ease infinite, fadeUp .6s ease both; position:relative; overflow:hidden; }
+.hero::after { content:"🚐"; position:absolute; right:40px; bottom:18px; font-size:3.2rem; animation:drive 6s ease-in-out infinite; opacity:.9; }
+.feat, .tcard, [data-testid="stMetric"], [data-testid="stForm"], [data-testid="stExpander"] { animation:fadeUp .55s ease both; }
+.feat:nth-child(2), .tcard:nth-child(2) { animation-delay:.08s } .feat:nth-child(3), .tcard:nth-child(3) { animation-delay:.16s }
+.feat:nth-child(4), .tcard:nth-child(4) { animation-delay:.24s } .tcard:nth-child(5) { animation-delay:.32s }
+.tcard:nth-child(6) { animation-delay:.4s } .tcard:nth-child(7) { animation-delay:.48s }
+.feat-ico { animation:float 3s ease-in-out infinite; }
+.pill.bad { animation:pulse 1.6s infinite; }
+.stButton > button, .stFormSubmitButton > button { position:relative; overflow:hidden; }
+.stButton > button[kind="primary"]::after, .stFormSubmitButton > button[kind="primaryFormSubmit"]::after {
+  content:""; position:absolute; top:0; left:-60%; width:40%; height:100%;
+  background:linear-gradient(120deg,transparent,rgba(255,255,255,.45),transparent); animation:shine 2.8s infinite; }
+.tcard:hover, .feat:hover { box-shadow:0 14px 30px rgba(255,122,26,.25); }
+[data-testid="stMain"] .block-container { animation:fadeUp .45s ease both; }
+@media (prefers-reduced-motion: reduce) { * { animation:none !important; } }
 </style>
 """, unsafe_allow_html=True)
+
+
+# ---------------------------------------------------------------- hora, saludo y tema
+MX = ZoneInfo("America/Mexico_City")
+
+
+def ahora():
+    return datetime.now(MX)
+
+
+def saludo() -> str:
+    h = ahora().hour
+    if 5 <= h < 12:
+        return "Buenos días ☀️"
+    if 12 <= h < 19:
+        return "Buenas tardes 🌤️"
+    return "Buenas noches 🌙"
+
+
+if "oscuro" not in st.session_state:  # automático según la hora: claro de 7 am a 7 pm
+    st.session_state.oscuro = not (7 <= ahora().hour < 19)
+
+
+def boton_tema():
+    st.toggle("🌙 Modo oscuro", key="oscuro")
+
+
+def reloj(alto=96):
+    components.html("""
+<div id="r" style="font-family:'Segoe UI',sans-serif;text-align:center;padding:10px;border-radius:16px;
+ background:linear-gradient(135deg,#FF7A1A,#ff4d6d);color:#fff;box-shadow:0 6px 16px rgba(0,0,0,.25)">
+ <div id="h" style="font-size:2rem;font-weight:800;letter-spacing:.04em"></div>
+ <div id="f" style="font-size:.85rem;opacity:.9;text-transform:capitalize"></div></div>
+<script>
+function t(){const z={timeZone:'America/Mexico_City'};const d=new Date();
+document.getElementById('h').textContent=d.toLocaleTimeString('es-MX',{...z,hour:'2-digit',minute:'2-digit',second:'2-digit'});
+document.getElementById('f').textContent=d.toLocaleDateString('es-MX',{...z,weekday:'long',day:'numeric',month:'long'});}
+t();setInterval(t,1000);
+</script>""", height=alto)
+
+
+if not st.session_state.oscuro:
+    st.markdown("""
+<style>
+.stApp { background: radial-gradient(circle at 15% 0%, #ffe9d6 0%, #f6f7fb 55%) !important; color:#1c2440; }
+[data-testid="stSidebar"] { background: linear-gradient(180deg,#ffffff,#eef1f8) !important; }
+[data-testid="stSidebar"] *, [data-testid="stWidgetLabel"] *, [data-testid="stMarkdownContainer"] p,
+[data-testid="stMarkdownContainer"] li, [data-testid="stCaptionContainer"], .stApp label { color:#1c2440 !important; }
+input, textarea, [data-baseweb="select"] > div, [data-baseweb="input"] { background:#ffffff !important; color:#1c2440 !important; }
+[data-testid="stForm"], [data-testid="stExpander"], [data-testid="stVerticalBlockBorderWrapper"] {
+  background:#ffffff !important; border-color:#e2e6f0 !important; box-shadow:0 8px 22px rgba(30,40,80,.08); }
+[data-testid="stMetric"], [data-testid="metric-container"], .stMetric { background:#ffffff !important;
+  border-color:#e2e6f0 !important; box-shadow:0 8px 22px rgba(30,40,80,.08) !important; }
+[data-testid="stMetricLabel"] * { color:#55607f !important; }
+[data-testid="stMetricValue"], [data-testid="stMetricValue"] div { color:#e8650a !important; }
+.feat, .tcard { background:#ffffff !important; border-color:#e2e6f0 !important; box-shadow:0 8px 22px rgba(30,40,80,.08); }
+.feat b, .tc-name, .login-title { color:#1c2440 !important; }
+.feat span, .login-sub, .tc-row { color:#55607f !important; }
+.tc-row b { color:#e8650a !important; }
+.tc-alert { color:#8a5a00 !important; }
+.footer { color:#8a93b0; }
+</style>""", unsafe_allow_html=True)
 
 
 # ---------------------------------------------------------------- conexión
@@ -125,6 +212,38 @@ def mas_un_mes(d: date) -> date:
     import calendar
     y, m = (d.year + 1, 1) if d.month == 12 else (d.year, d.month + 1)
     return date(y, m, min(d.day, calendar.monthrange(y, m)[1]))
+
+
+INICIO = date(2027, 1, 1)          # arranque del conteo
+LUNES0 = date(2026, 12, 28)         # lunes de la semana que contiene el 1 de enero (Semana 1)
+
+
+def semana_num(d: date) -> int:
+    return max(1, (d - LUNES0).days // 7 + 1)
+
+
+def inicio_semana(n: int) -> date:
+    """Lunes de la semana n (semanas de lunes a domingo)."""
+    return LUNES0 + timedelta(days=7 * (n - 1))
+
+
+def etiqueta_semana(n: int) -> str:
+    ini = inicio_semana(n)
+    mostrar = max(ini, INICIO)
+    return f"Semana {n} · {mostrar:%d/%m} al {ini + timedelta(days=6):%d/%m/%Y}"
+
+
+def semana_actual() -> int:
+    return semana_num(ahora().date())
+
+
+def lista_semanas() -> list:
+    """Semanas desde la actual hacia atrás (la más reciente primero)."""
+    return list(range(semana_actual(), 0, -1))
+
+
+def selector_semana(label="Semana", key=None) -> int:
+    return st.selectbox(label, lista_semanas(), format_func=etiqueta_semana, key=key)
 
 
 def subir_foto(archivo, carpeta: str):
@@ -214,11 +333,14 @@ def pantalla_setup():
 
 
 def pantalla_login():
-    st.markdown("""
+    arriba_izq, arriba_der = st.columns([3, 1])
+    with arriba_der:
+        boton_tema()
+    st.markdown(f"""
 <div class="hero">
-  <div class="hero-badge">🚐 PANEL DE FLOTILLA</div>
+  <div class="hero-badge">🚐 {saludo().upper()}</div>
   <div class="hero-title">Camionetas</div>
-  <div class="hero-sub">Tu camioneta, tus pagos y el mantenimiento, todo en un solo lugar.</div>
+  <div class="hero-sub">Tu camioneta, tus pagos semanales y el mantenimiento, todo en un solo lugar.</div>
 </div>
 """, unsafe_allow_html=True)
 
@@ -226,13 +348,14 @@ def pantalla_login():
     with izq:
         st.markdown("""
 <div class="feat-grid">
-  <div class="feat"><div class="feat-ico">💵</div><div><b>Pagos con comprobante</b><span>Sube la foto de cada pago y queda registrado.</span></div></div>
+  <div class="feat"><div class="feat-ico">💵</div><div><b>Pagos semanales</b><span>Registra tu pago de cada semana.</span></div></div>
   <div class="feat"><div class="feat-ico">📊</div><div><b>Saldo al día</b><span>Consulta tu cuota semanal y tus movimientos.</span></div></div>
   <div class="feat"><div class="feat-ico">🛢️</div><div><b>Aceite y verificación</b><span>Avisos antes de que se venzan.</span></div></div>
   <div class="feat"><div class="feat-ico">🔧</div><div><b>Reporte de fallas</b><span>Avisa de cualquier problema, con foto.</span></div></div>
 </div>
 """, unsafe_allow_html=True)
     with der:
+        reloj()
         st.markdown('<div class="login-title">Iniciar sesión</div>'
                     '<div class="login-sub">Entra con el usuario que te dieron</div>',
                     unsafe_allow_html=True)
@@ -260,8 +383,8 @@ def pantalla_login():
 def admin_resumen():
     nombre = st.session_state.user["nombre"].split()[0]
     st.markdown(f'''<div class="hero small"><div class="hero-badge">PANEL DE ADMINISTRADOR</div>
-<div class="hero-title">Hola, {esc(nombre)} 👋</div>
-<div class="hero-sub">{date.today():%d/%m/%Y} · Así va tu flotilla hoy</div></div>''', unsafe_allow_html=True)
+<div class="hero-title">{saludo()}, {esc(nombre)}</div>
+<div class="hero-sub">Semana {semana_actual()} · Así va tu flotilla hoy</div></div>''', unsafe_allow_html=True)
     cams = camionetas()
     choferes = {u["id"]: u["nombre"] for u in usuarios("chofer")}
     pend = rows(q("pagos").select("id").eq("estado", "pendiente").execute())
@@ -347,25 +470,48 @@ def admin_camionetas():
 
 
 def admin_cuotas():
-    st.header("🗓️ Cuotas semanales")
-    sem = lunes(st.date_input("Semana (cualquier día)", value=date.today(), format="DD/MM/YYYY"))
-    st.caption(f"Semana del lunes {sem:%d/%m/%Y}")
+    st.header("🗓️ Calendario semanal")
+    st.caption("Semanas de lunes a domingo. La Semana 1 empieza el 1 de enero de 2027.")
+    n = selector_semana(key="sem_cuotas")
+    sem = inicio_semana(n)
+
     cams = [c for c in camionetas() if c.get("chofer_id") and float(c["cuota_semanal"]) > 0]
     ya = {r["camioneta_id"] for r in rows(q("cargos").select("camioneta_id").eq("semana", sem.isoformat()).execute())}
     faltan = [c for c in cams if c["id"] not in ya]
-    st.write(f"Ya cobradas: {len(ya)} · Por cobrar: {len(faltan)}")
-    if faltan and st.button(f"Cargar cuota de esta semana a {len(faltan)} choferes", type="primary"):
-        q("cargos").insert(
-            [{"chofer_id": c["chofer_id"], "camioneta_id": c["id"], "semana": sem.isoformat(),
-              "monto": c["cuota_semanal"]} for c in faltan]
-        ).execute()
-        st.success("Cuotas cargadas.")
-        st.rerun()
+    if faltan:
+        if st.button(f"📌 Cargar la cuota de la Semana {n} a {len(faltan)} choferes", type="primary"):
+            q("cargos").insert(
+                [{"chofer_id": c["chofer_id"], "camioneta_id": c["id"], "semana": sem.isoformat(),
+                  "monto": c["cuota_semanal"]} for c in faltan]
+            ).execute()
+            st.success("Cuotas cargadas.")
+            st.rerun()
+    elif cams:
+        st.success(f"Las cuotas de la Semana {n} ya están cargadas.")
 
-    st.subheader("Estado de cuenta por chofer")
-    data = []
-    for u in usuarios("chofer"):
-        data.append({"Chofer": u["nombre"], "Saldo (debe)": money(saldo_chofer(u["id"]))})
+    nombres = {u["id"]: u["nombre"] for u in usuarios("chofer")}
+    cargos = rows(q("cargos").select("*").eq("semana", sem.isoformat()).execute())
+    pagos = rows(q("pagos").select("chofer_id,monto").eq("semana", sem.isoformat()).eq("estado", "aprobado").execute())
+    pagado = {}
+    for p in pagos:
+        pagado[p["chofer_id"]] = pagado.get(p["chofer_id"], 0) + float(p["monto"])
+    cam_nom = {c["id"]: c["nombre"] for c in camionetas()}
+
+    tabla = []
+    for c in cargos:
+        cuota, pag = float(c["monto"]), pagado.get(c["chofer_id"], 0)
+        falta = max(0, cuota - pag)
+        tabla.append({"Chofer": nombres.get(c["chofer_id"], "?"), "Camioneta": cam_nom.get(c["camioneta_id"], ""),
+                      "Cuota": money(cuota), "Pagado": money(pag), "Falta": money(falta),
+                      "Estado": "✅ Pagada" if falta == 0 else ("🟡 Parcial" if pag > 0 else "⏳ Pendiente")})
+    if tabla:
+        st.subheader(f"Semana {n}")
+        st.dataframe(pd.DataFrame(tabla), hide_index=True, use_container_width=True)
+    else:
+        st.info("Esta semana todavía no tiene cuotas cargadas.")
+
+    st.subheader("Saldo total por chofer")
+    data = [{"Chofer": u["nombre"], "Debe en total": money(saldo_chofer(u["id"]))} for u in usuarios("chofer")]
     if data:
         st.dataframe(pd.DataFrame(data), hide_index=True, use_container_width=True)
 
@@ -379,7 +525,8 @@ def admin_pagos():
     st.subheader(f"Por aprobar ({len(pend)})")
     for p in pend:
         with st.container(border=True):
-            st.markdown(f"**{nombres.get(p['chofer_id'], '?')}** · {money(p['monto'])} · {p['fecha']} · {cams.get(p['camioneta_id'], '')}")
+            sem_txt = f"Semana {semana_num(date.fromisoformat(p['semana'] or p['fecha']))}"
+            st.markdown(f"**{nombres.get(p['chofer_id'], '?')}** · {money(p['monto'])} · {sem_txt} · {cams.get(p['camioneta_id'], '')}")
             if p.get("nota"):
                 st.caption(p["nota"])
             ver_foto(p.get("foto_path"))
@@ -391,16 +538,18 @@ def admin_pagos():
                 q("pagos").update({"estado": "rechazado"}).eq("id", p["id"]).execute()
                 st.rerun()
 
-    with st.expander("➕ Registrar pago en efectivo (lo capturo yo)"):
+    with st.expander("➕ Registrar pago (lo capturo yo)"):
         choferes = {u["nombre"]: u["id"] for u in usuarios("chofer")}
         if choferes:
             with st.form("pago_admin", clear_on_submit=True):
                 quien = st.selectbox("Chofer", list(choferes))
+                n = selector_semana("Semana que paga", key="sem_pago_admin")
                 monto = st.number_input("Monto", min_value=0.0, step=100.0)
                 nota = st.text_input("Nota")
                 if st.form_submit_button("Guardar") and monto > 0:
                     cam = next((c["id"] for c in camionetas() if c.get("chofer_id") == choferes[quien]), None)
                     q("pagos").insert({"chofer_id": choferes[quien], "camioneta_id": cam, "monto": monto,
+                                       "semana": inicio_semana(n).isoformat(),
                                        "nota": nota, "estado": "aprobado"}).execute()
                     st.success("Pago registrado.")
                     st.rerun()
@@ -409,7 +558,9 @@ def admin_pagos():
     hist = rows(q("pagos").select("*").neq("estado", "pendiente").order("creado", desc=True).limit(200).execute())
     if hist:
         st.dataframe(pd.DataFrame([{
-            "Fecha": p["fecha"], "Chofer": nombres.get(p["chofer_id"], "?"),
+            "Fecha": p["fecha"],
+            "Semana": f"Semana {semana_num(date.fromisoformat(p['semana'] or p['fecha']))}",
+            "Chofer": nombres.get(p["chofer_id"], "?"),
             "Camioneta": cams.get(p["camioneta_id"], ""), "Monto": money(p["monto"]),
             "Estado": p["estado"], "Nota": p.get("nota") or ""} for p in hist]),
             hide_index=True, use_container_width=True)
@@ -473,7 +624,8 @@ def admin_usuarios():
 
 # ---------------------------------------------------------------- vistas chofer
 def chofer_inicio(user):
-    st.header(f"Hola, {user['nombre'].split()[0]} 👋")
+    st.header(f"{saludo()}, {user['nombre'].split()[0]}")
+    st.caption(etiqueta_semana(semana_actual()))
     cam = rows(q("camionetas").select("*").eq("chofer_id", user["id"]).execute())
     saldo = saldo_chofer(user["id"])
     st.metric("Debes" if saldo > 0 else "Saldo a favor", money(abs(saldo)))
@@ -489,11 +641,14 @@ def chofer_inicio(user):
 
     st.subheader("Mis movimientos")
     cargos = rows(q("cargos").select("semana,monto").eq("chofer_id", user["id"]).execute())
-    pagos = rows(q("pagos").select("fecha,monto,estado").eq("chofer_id", user["id"]).execute())
-    movs = [{"Fecha": c["semana"], "Concepto": "Cuota semanal", "Monto": money(c["monto"]), "Estado": ""} for c in cargos]
-    movs += [{"Fecha": p["fecha"], "Concepto": "Pago", "Monto": money(p["monto"]), "Estado": p["estado"]} for p in pagos]
+    pagos = rows(q("pagos").select("fecha,semana,monto,estado").eq("chofer_id", user["id"]).execute())
+    movs = [{"Semana": semana_num(date.fromisoformat(c["semana"])), "Concepto": "Cuota semanal",
+             "Monto": money(c["monto"]), "Estado": ""} for c in cargos]
+    movs += [{"Semana": semana_num(date.fromisoformat(p["semana"] or p["fecha"])), "Concepto": "Pago",
+              "Monto": money(p["monto"]), "Estado": p["estado"]} for p in pagos]
     if movs:
-        df = pd.DataFrame(movs).sort_values("Fecha", ascending=False)
+        df = pd.DataFrame(movs).sort_values("Semana", ascending=False)
+        df["Semana"] = "Semana " + df["Semana"].astype(str)
         st.dataframe(df, hide_index=True, use_container_width=True)
     else:
         st.caption("Sin movimientos todavía.")
@@ -501,23 +656,20 @@ def chofer_inicio(user):
 
 def chofer_pago(user):
     st.header("💵 Registrar pago")
+    st.caption("Registra aquí el pago en efectivo que entregaste. Queda pendiente hasta que se confirme.")
     cam = rows(q("camionetas").select("id").eq("chofer_id", user["id"]).execute())
     with st.form("pago", clear_on_submit=True):
+        n = selector_semana("Semana que pagas", key="sem_pago_chofer")
         monto = st.number_input("Monto", min_value=0.0, step=100.0)
-        fecha = st.date_input("Fecha del pago", value=date.today(), format="DD/MM/YYYY")
-        foto = st.file_uploader("Foto del comprobante", type=["jpg", "jpeg", "png", "webp"])
         nota = st.text_input("Nota (opcional)")
-        if st.form_submit_button("Enviar pago", type="primary"):
+        if st.form_submit_button("Registrar pago", type="primary"):
             if monto <= 0:
                 st.error("Pon el monto.")
-            elif foto is None:
-                st.error("Sube la foto del comprobante.")
             else:
-                path = subir_foto(foto, "pagos")
                 q("pagos").insert({"chofer_id": user["id"], "camioneta_id": cam[0]["id"] if cam else None,
-                                   "monto": monto, "fecha": fecha.isoformat(), "foto_path": path,
+                                   "monto": monto, "semana": inicio_semana(n).isoformat(),
                                    "nota": nota}).execute()
-                st.success("Pago enviado. Queda pendiente hasta que lo aprueben.")
+                st.success(f"Pago de {money(monto)} registrado para la Semana {n}.")
 
 
 def chofer_falla(user):
@@ -554,6 +706,8 @@ def main():
     user["rol"] = u[0]["rol"]
 
     with st.sidebar:
+        reloj()
+        boton_tema()
         st.markdown(f"**{user['nombre']}**")
         st.caption("Administrador" if user["rol"] == "admin" else "Chofer")
         if user["rol"] == "admin":
