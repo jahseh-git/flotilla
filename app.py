@@ -211,17 +211,93 @@ def boton_tema():
     st.toggle("🌙 Modo oscuro", key="oscuro")
 
 
-def reloj(alto=96):
+def reloj(alto=200):
+    """Reloj con la Tierra real (fotos de la NASA) iluminada como en este momento: de día se ve México
+    con luz del sol; de noche, las luces de las ciudades. Cambia poco a poco con la hora real."""
     components.html("""
-<div id="r" style="font-family:'Segoe UI',sans-serif;text-align:center;padding:10px;border-radius:16px;
- background:linear-gradient(135deg,#FF7A1A,#ff4d6d);color:#fff;box-shadow:0 6px 16px rgba(0,0,0,.25)">
- <div id="h" style="font-size:1.55rem;font-weight:800;letter-spacing:.02em;white-space:nowrap"></div>
- <div id="f" style="font-size:.85rem;opacity:.9;text-transform:capitalize"></div></div>
-<script>
-function t(){const z={timeZone:'America/Mexico_City'};const d=new Date();
-document.getElementById('h').textContent=d.toLocaleTimeString('es-MX',{...z,hour:'2-digit',minute:'2-digit',second:'2-digit'});
-document.getElementById('f').textContent=d.toLocaleDateString('es-MX',{...z,weekday:'long',day:'numeric',month:'long'});}
-t();setInterval(t,1000);
+<div id="esc" style="position:relative;height:190px;border-radius:22px;overflow:hidden;background:#000;
+  font-family:-apple-system,'Segoe UI',sans-serif;box-shadow:0 10px 26px rgba(0,0,0,.45)">
+  <div id="gl" style="position:absolute;inset:0"></div>
+  <div style="position:absolute;left:0;right:0;top:14px;display:flex;flex-direction:column;align-items:center;
+    color:#fff;text-shadow:0 2px 12px rgba(0,0,0,.8);pointer-events:none">
+    <div id="h" style="font-size:2.1rem;font-weight:700;letter-spacing:.01em;white-space:nowrap"></div>
+    <div id="f" style="font-size:.85rem;opacity:.9;text-transform:capitalize"></div>
+  </div>
+</div>
+<script type="module">
+const Z={timeZone:'America/Mexico_City'};
+function texto(){const d=new Date();
+ document.getElementById('h').textContent=d.toLocaleTimeString('es-MX',{...Z,hour:'2-digit',minute:'2-digit',second:'2-digit'});
+ document.getElementById('f').textContent=d.toLocaleDateString('es-MX',{...Z,weekday:'long',day:'numeric',month:'long'});}
+texto();setInterval(texto,1000);
+
+const BASE='https://cdn.jsdelivr.net/gh/mrdoob/three.js@r160/examples/textures/planets/';
+try{
+ const THREE=await import('https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js');
+ const cont=document.getElementById('gl'), W=cont.clientWidth, H=cont.clientHeight;
+ const ren=new THREE.WebGLRenderer({antialias:true,alpha:false});
+ ren.setPixelRatio(Math.min(devicePixelRatio,2));ren.setSize(W,H);cont.appendChild(ren.domElement);
+ const scene=new THREE.Scene(), cam=new THREE.PerspectiveCamera(32,W/H,.1,100);
+ cam.position.set(0,0,3.2);
+ const tl=new THREE.TextureLoader();
+ const dia=tl.load(BASE+'earth_atmos_2048.jpg'), noche=tl.load(BASE+'earth_lights_2048.png'),
+       nubes=tl.load(BASE+'earth_clouds_1024.png');
+ [dia,noche,nubes].forEach(t=>{t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=8});
+
+ // estrellas
+ const g=new THREE.BufferGeometry(), pts=[];
+ for(let i=0;i<900;i++){const v=new THREE.Vector3().randomDirection().multiplyScalar(40);pts.push(v.x,v.y,v.z)}
+ g.setAttribute('position',new THREE.Float32BufferAttribute(pts,3));
+ scene.add(new THREE.Points(g,new THREE.PointsMaterial({color:0xffffff,size:.07,transparent:true,opacity:.8})));
+
+ const sol=new THREE.Vector3(1,0,0);
+ const mat=new THREE.ShaderMaterial({uniforms:{dia:{value:dia},noche:{value:noche},nubes:{value:nubes},sol:{value:sol},t:{value:0}},
+  vertexShader:`varying vec2 vUv;varying vec3 vN;varying vec3 vP;void main(){vUv=uv;vN=normalize(mat3(modelMatrix)*normal);
+   vP=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.);}`,
+  fragmentShader:`uniform sampler2D dia,noche,nubes;uniform vec3 sol;uniform float t;varying vec2 vUv;varying vec3 vN;varying vec3 vP;
+   void main(){vec3 n=normalize(vN);float l=dot(n,normalize(sol));
+    float mezcla=smoothstep(-.12,.18,l);
+    vec3 d=texture2D(dia,vUv).rgb; float c=texture2D(nubes,vUv+vec2(t,0.)).r;
+    d=mix(d,vec3(1.),c*.85)*(.15+.95*max(l,0.));
+    vec3 nn=texture2D(noche,vUv).rgb*vec3(1.,.82,.55)*1.6*(1.-c*.7);
+    vec3 col=mix(nn,d,mezcla);
+    vec3 v=normalize(cameraPosition-vP); float fr=pow(1.-max(dot(v,n),0.),3.);
+    col+=vec3(.35,.6,1.)*fr*(.25+.9*smoothstep(-.3,.6,l));
+    col+=vec3(1.,.45,.2)*fr*.6*smoothstep(.25,0.,abs(l));
+    gl_FragColor=vec4(col,1.);}`});
+ const tierra=new THREE.Mesh(new THREE.SphereGeometry(1,96,96),mat);
+ // atmósfera
+ const atm=new THREE.Mesh(new THREE.SphereGeometry(1.06,64,64),new THREE.ShaderMaterial({transparent:true,side:THREE.BackSide,
+  blending:THREE.AdditiveBlending,depthWrite:false,uniforms:{sol:{value:sol}},
+  vertexShader:`varying vec3 vN;varying vec3 vP;void main(){vN=normalize(mat3(modelMatrix)*normal);vP=(modelMatrix*vec4(position,1.)).xyz;
+   gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.);}`,
+  fragmentShader:`uniform vec3 sol;varying vec3 vN;varying vec3 vP;void main(){vec3 n=normalize(vN);vec3 v=normalize(cameraPosition-vP);
+   float i=pow(.72-dot(v,n),3.5);float luz=.25+.9*smoothstep(-.4,.5,dot(-n,normalize(sol))*-1.);
+   gl_FragColor=vec4(vec3(.3,.6,1.)*i*luz*2.2,1.);}`}));
+ const grupo=new THREE.Group();grupo.add(tierra);grupo.add(atm);scene.add(grupo);
+ // Tierra abajo, como horizonte; México de frente (lat 19.4, lon -99.1)
+ grupo.position.set(0,-1.02,0);
+ const LAT=19.4*Math.PI/180;
+ tierra.rotation.set(0,0,0);
+ const giro=new THREE.Group();scene.remove(grupo);giro.add(grupo);scene.add(giro);
+ tierra.rotation.y=0.157; grupo.rotation.x=-0.22;  // deja a México en la parte de arriba del horizonte
+
+ function posSol(){ // punto subsolar real según la hora UTC y el día del año
+  const d=new Date(), utc=d.getUTCHours()+d.getUTCMinutes()/60+d.getUTCSeconds()/3600;
+  const doy=Math.floor((d-new Date(Date.UTC(d.getUTCFullYear(),0,0)))/864e5);
+  const dec=-23.44*Math.cos(2*Math.PI*(doy+10)/365)*Math.PI/180, lon=(12-utc)*15*Math.PI/180;
+  const local=new THREE.Vector3(Math.cos(dec)*Math.cos(lon),Math.sin(dec),-Math.cos(dec)*Math.sin(lon));
+  tierra.updateMatrixWorld(true);
+  sol.copy(local.applyMatrix3(new THREE.Matrix3().setFromMatrix4(tierra.matrixWorld)).normalize());}
+ posSol();setInterval(posSol,15000);
+
+ const reloj0=performance.now();
+ (function anim(){const s=(performance.now()-reloj0)/1000;
+  mat.uniforms.t.value=s*.0015;                    // nubes avanzando despacio
+  giro.rotation.y=Math.sin(s*.05)*.04; cam.position.x=Math.sin(s*.03)*.05; cam.lookAt(0,0,0);
+  ren.render(scene,cam);requestAnimationFrame(anim);})();
+}catch(e){ // si el teléfono no soporta 3D, queda un cielo sencillo
+ document.getElementById('esc').style.background='linear-gradient(180deg,#0b1430,#1e3a8a)';}
 </script>""", height=alto)
 
 
