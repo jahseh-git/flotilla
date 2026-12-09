@@ -523,6 +523,17 @@ def admin_camionetas():
                 q("camionetas").update({"fecha_ultimo_aceite": date.today().isoformat()}).eq("id", cam["id"]).execute()
                 st.rerun()
 
+            st.markdown("**📄 Póliza de seguro**")
+            if cam.get("poliza_path"):
+                st.caption("✅ Ya tiene póliza cargada. Puedes reemplazarla subiendo otra.")
+            pdf = st.file_uploader("Subir póliza (PDF)", type=["pdf"], key=f"pol_{cam['id']}")
+            if pdf is not None and st.button("Guardar póliza", key=f"polbtn_{cam['id']}", type="primary"):
+                path = f"polizas/{cam['id']}/{uuid.uuid4().hex}.pdf"
+                db.storage.from_(BUCKET).upload(path, pdf.getvalue(), {"content-type": "application/pdf"})
+                q("camionetas").update({"poliza_path": path}).eq("id", cam["id"]).execute()
+                st.success("Póliza guardada.")
+                st.rerun()
+
 
 def admin_cuotas():
     st.header("🗓️ Calendario semanal")
@@ -728,6 +739,31 @@ def chofer_pago(user):
                 st.success(f"Pago de {money(monto)} registrado para la Semana {n}.")
 
 
+def chofer_poliza(user):
+    st.header("📄 Mi póliza")
+    cam = rows(q("camionetas").select("nombre,placas,poliza_path").eq("chofer_id", user["id"]).execute())
+    if not cam:
+        st.info("No tienes camioneta asignada por ahora.")
+        return
+    c = cam[0]
+    st.caption(f"Seguro de la camioneta {c['nombre']} · {c.get('placas') or ''}")
+    if not c.get("poliza_path"):
+        st.warning("Todavía no hay póliza cargada para tu camioneta. Pídela a tu administrador.")
+        return
+    try:
+        r = db.storage.from_(BUCKET).create_signed_url(c["poliza_path"], 3600)
+        url = r.get("signedURL") or r.get("signedUrl")
+    except Exception:
+        url = None
+    if not url:
+        st.error("No se pudo abrir la póliza. Intenta de nuevo en un momento.")
+        return
+    st.link_button("📄 Abrir mi póliza", url, type="primary", use_container_width=True)
+    st.caption("En caso de accidente, abre tu póliza y llama al número de la aseguradora que aparece ahí.")
+    st.markdown(f'<iframe src="{esc(url)}" width="100%" height="720" style="border:none;border-radius:14px"></iframe>',
+                unsafe_allow_html=True)
+
+
 def chofer_falla(user):
     st.header("🔧 Reportar falla")
     cam = rows(q("camionetas").select("id").eq("chofer_id", user["id"]).execute())
@@ -780,8 +816,8 @@ def main():
                        "Fallas": admin_fallas, "Usuarios": admin_usuarios}
             pagina = st.radio("Menú", list(paginas))
         else:
-            paginas = {"Mi camioneta": chofer_inicio, "Registrar pago": chofer_pago,
-                       "Reportar falla": chofer_falla}
+            paginas = {"Mi camioneta": chofer_inicio, "Mi póliza": chofer_poliza,
+                       "Registrar pago": chofer_pago, "Reportar falla": chofer_falla}
             pagina = st.radio("Menú", list(paginas))
         if st.button("Cerrar sesión"):
             st.session_state.clear()
