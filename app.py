@@ -10,6 +10,7 @@ Datos guardados en Supabase. Llaves en Streamlit > Settings > Secrets:
 """
 
 import hashlib
+from html import escape as esc
 import hmac
 import os
 import uuid
@@ -19,7 +20,7 @@ import pandas as pd
 import streamlit as st
 from supabase import create_client
 
-st.set_page_config(page_title="Mi Flotilla", page_icon="🚐", layout="wide")
+st.set_page_config(page_title="Camionetas", page_icon="🚐", layout="wide")
 
 st.markdown("""
 <style>
@@ -38,6 +39,41 @@ h1, h2, h1 span, h2 span, [data-testid="stHeading"] h1, [data-testid="stHeading"
 .stButton > button:hover, .stFormSubmitButton > button:hover { transform:translateY(-1px); }
 [data-testid="stExpander"] { border-radius:14px; border-color:#2f3f72; background:rgba(24,33,58,.6); }
 [data-testid="stAlert"] { border-radius:12px; }
+.hero { background: linear-gradient(120deg,#FF7A1A 0%,#ff4d6d 50%,#6a5cff 100%); border-radius:24px;
+  padding:38px 40px; margin-bottom:26px; box-shadow:0 18px 40px rgba(255,90,60,.25); }
+.hero.small { padding:26px 32px; }
+.hero-badge { display:inline-block; background:rgba(255,255,255,.18); color:#fff; font-weight:700;
+  font-size:.75rem; letter-spacing:.12em; padding:6px 12px; border-radius:999px; }
+.hero-title { color:#fff; font-size:3rem; font-weight:900; line-height:1.1; margin:12px 0 6px; }
+.hero.small .hero-title { font-size:2.1rem; }
+.hero-sub { color:rgba(255,255,255,.9); font-size:1.1rem; max-width:640px; }
+.feat-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+.feat { display:flex; gap:12px; background:rgba(34,48,92,.55); border:1px solid #2f3f72; border-radius:18px;
+  padding:16px; transition:transform .15s; }
+.feat:hover { transform:translateY(-3px); border-color:#FF7A1A; }
+.feat-ico { font-size:1.7rem; background:linear-gradient(135deg,#FF7A1A,#FFC046); border-radius:12px;
+  min-width:48px; height:48px; display:flex; align-items:center; justify-content:center; }
+.feat b { display:block; color:#fff; } .feat span { color:#aab4d4; font-size:.9rem; }
+.login-title { font-size:1.6rem; font-weight:800; color:#fff; } .login-sub { color:#aab4d4; margin-bottom:8px; }
+[data-testid="stForm"] { background:rgba(24,33,58,.85); border:1px solid #2f3f72 !important; border-radius:20px;
+  padding:22px; box-shadow:0 12px 30px rgba(0,0,0,.35); }
+.footer { text-align:center; color:#6f7ba3; margin-top:40px; font-size:.85rem; }
+.tgrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:16px; }
+.tcard { background:linear-gradient(160deg,#22305c,#151d35); border:1px solid #2f3f72; border-radius:18px;
+  padding:18px; box-shadow:0 8px 22px rgba(0,0,0,.3); transition:transform .15s; }
+.tcard:hover { transform:translateY(-3px); border-color:#FF7A1A; }
+.tc-head { display:flex; justify-content:space-between; align-items:center; }
+.tc-name { font-weight:800; font-size:1.15rem; color:#fff; }
+.tc-plate { display:inline-block; margin:8px 0 12px; background:#FFC046; color:#1b1b1b; font-weight:800;
+  font-family:monospace; padding:3px 10px; border-radius:6px; letter-spacing:.08em; }
+.tc-row { display:flex; justify-content:space-between; color:#c9d2ea; margin-bottom:8px; }
+.tc-row b { color:#FFC046; }
+.tc-alert { background:rgba(255,193,70,.12); border-left:3px solid #FFC046; color:#ffd98a; padding:6px 10px;
+  border-radius:8px; font-size:.88rem; margin-top:6px; }
+.pill { font-size:.75rem; font-weight:800; padding:4px 10px; border-radius:999px; }
+.pill.ok { background:rgba(46,204,113,.18); color:#5ef0a0; } .pill.warn { background:rgba(255,193,70,.18); color:#FFC046; }
+.pill.bad { background:rgba(255,77,109,.2); color:#ff8095; }
+@media (max-width:700px) { .feat-grid { grid-template-columns:1fr; } .hero-title { font-size:2.2rem; } }
 </style>
 """, unsafe_allow_html=True)
 
@@ -178,51 +214,90 @@ def pantalla_setup():
 
 
 def pantalla_login():
-    st.title("🚐 Mi Flotilla")
-    intentos = st.session_state.get("intentos", 0)
-    if intentos >= 5:
-        st.error("Demasiados intentos. Cierra y vuelve a abrir la página.")
-        return
-    with st.form("login"):
-        usuario = st.text_input("Usuario").strip().lower()
-        pw = st.text_input("Contraseña", type="password")
-        if st.form_submit_button("Entrar", type="primary"):
-            r = rows(q("usuarios").select("*").eq("usuario", usuario).execute())
-            if r and r[0]["activo"] and check_pw(pw, r[0]["password_hash"]):
-                u = r[0]
-                st.session_state.user = {k: u[k] for k in ("id", "usuario", "nombre", "rol")}
-                st.session_state.intentos = 0
-                st.rerun()
-            else:
-                st.session_state.intentos = intentos + 1
-                st.error("Usuario o contraseña incorrectos.")
+    st.markdown("""
+<div class="hero">
+  <div class="hero-badge">🚐 PANEL DE FLOTILLA</div>
+  <div class="hero-title">Camionetas</div>
+  <div class="hero-sub">Controla tus unidades, las cuentas de tus choferes y el mantenimiento, todo en un solo lugar.</div>
+</div>
+""", unsafe_allow_html=True)
+
+    izq, der = st.columns([1.15, 1], gap="large")
+    with izq:
+        st.markdown("""
+<div class="feat-grid">
+  <div class="feat"><div class="feat-ico">💵</div><div><b>Pagos con comprobante</b><span>Tus choferes suben la foto y tú apruebas.</span></div></div>
+  <div class="feat"><div class="feat-ico">📊</div><div><b>Saldos al día</b><span>Cuota semanal y lo que debe cada quien.</span></div></div>
+  <div class="feat"><div class="feat-ico">🛢️</div><div><b>Aceite y verificación</b><span>Avisos antes de que se venza.</span></div></div>
+  <div class="feat"><div class="feat-ico">🔧</div><div><b>Reporte de fallas</b><span>Entérate al momento, con foto.</span></div></div>
+</div>
+""", unsafe_allow_html=True)
+    with der:
+        st.markdown('<div class="login-title">Iniciar sesión</div>'
+                    '<div class="login-sub">Entra con el usuario que te dieron</div>',
+                    unsafe_allow_html=True)
+        intentos = st.session_state.get("intentos", 0)
+        if intentos >= 5:
+            st.error("Demasiados intentos. Cierra y vuelve a abrir la página.")
+            return
+        with st.form("login"):
+            usuario = st.text_input("👤 Usuario").strip().lower()
+            pw = st.text_input("🔒 Contraseña", type="password")
+            if st.form_submit_button("Entrar  →", type="primary", use_container_width=True):
+                r = rows(q("usuarios").select("*").eq("usuario", usuario).execute())
+                if r and r[0]["activo"] and check_pw(pw, r[0]["password_hash"]):
+                    u = r[0]
+                    st.session_state.user = {k: u[k] for k in ("id", "usuario", "nombre", "rol")}
+                    st.session_state.intentos = 0
+                    st.rerun()
+                else:
+                    st.session_state.intentos = intentos + 1
+                    st.error("Usuario o contraseña incorrectos.")
+    st.markdown('<div class="footer">🚐 Camionetas · Control de flotilla</div>', unsafe_allow_html=True)
 
 
 # ---------------------------------------------------------------- vistas admin
 def admin_resumen():
-    st.header("📊 Resumen")
+    nombre = st.session_state.user["nombre"].split()[0]
+    st.markdown(f'''<div class="hero small"><div class="hero-badge">PANEL DE ADMINISTRADOR</div>
+<div class="hero-title">Hola, {esc(nombre)} 👋</div>
+<div class="hero-sub">{date.today():%d/%m/%Y} · Así va tu flotilla hoy</div></div>''', unsafe_allow_html=True)
     cams = camionetas()
     choferes = {u["id"]: u["nombre"] for u in usuarios("chofer")}
     pend = rows(q("pagos").select("id").eq("estado", "pendiente").execute())
     fallas = rows(q("fallas").select("id").eq("estado", "abierta").execute())
+    saldos = {cid: saldo_chofer(cid) for cid in {c["chofer_id"] for c in cams if c.get("chofer_id")}}
+    por_cobrar = sum(v for v in saldos.values() if v > 0)
 
-    a, b, c = st.columns(3)
-    a.metric("Camionetas", len(cams))
-    b.metric("Pagos por aprobar", len(pend))
-    c.metric("Fallas abiertas", len(fallas))
+    a, b, c, d = st.columns(4)
+    a.metric("🚐 Camionetas", len(cams))
+    b.metric("💰 Por cobrar", money(por_cobrar))
+    c.metric("🧾 Pagos por aprobar", len(pend))
+    d.metric("🔧 Fallas abiertas", len(fallas))
 
-    st.subheader("Camionetas")
+    st.subheader("Tus camionetas")
+    if not cams:
+        st.info("Todavía no tienes camionetas. Agrégalas en el menú **Camionetas**.")
+        return
+    tarjetas = []
     for cam in cams:
-        chofer_id = cam.get("chofer_id")
-        with st.container(border=True):
-            col1, col2 = st.columns([2, 1])
-            col1.markdown(f"**{cam['nombre']}** · {cam.get('placas') or 'sin placas'}")
-            col1.caption(f"Chofer: {choferes.get(chofer_id, '— sin asignar —')}")
-            if chofer_id:
-                s = saldo_chofer(chofer_id)
-                col2.metric("Debe" if s > 0 else "Saldo", money(abs(s)))
-            for al in alertas_camioneta(cam):
-                st.warning(al)
+        cid = cam.get("chofer_id")
+        alertas = alertas_camioneta(cam)
+        saldo = saldos.get(cid, 0) if cid else 0
+        if alertas and any("VENCID" in x for x in alertas):
+            estado, clase = "Atención", "bad"
+        elif alertas or saldo > 0:
+            estado, clase = "Pendiente", "warn"
+        else:
+            estado, clase = "Al corriente", "ok"
+        alert_html = "".join(f'<div class="tc-alert">{esc(x)}</div>' for x in alertas)
+        saldo_txt = (f"Debe {money(saldo)}" if saldo > 0 else "Sin adeudo") if cid else "—"
+        tarjetas.append(f'''<div class="tcard"><div class="tc-head"><div class="tc-name">🚐 {esc(cam["nombre"])}</div>
+<span class="pill {clase}">{estado}</span></div>
+<div class="tc-plate">{esc(cam.get("placas") or "sin placas")}</div>
+<div class="tc-row"><span>👤 {esc(choferes.get(cid, "Sin chofer asignado"))}</span><b>{saldo_txt}</b></div>
+{alert_html}</div>''')
+    st.markdown('<div class="tgrid">' + "".join(tarjetas) + "</div>", unsafe_allow_html=True)
 
 
 def admin_camionetas():
