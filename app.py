@@ -65,6 +65,12 @@ def lunes(d: date) -> date:
     return d - timedelta(days=d.weekday())
 
 
+def mas_un_mes(d: date) -> date:
+    import calendar
+    y, m = (d.year + 1, 1) if d.month == 12 else (d.year, d.month + 1)
+    return date(y, m, min(d.day, calendar.monthrange(y, m)[1]))
+
+
 def subir_foto(archivo, carpeta: str):
     if archivo is None:
         return None
@@ -109,11 +115,15 @@ def saldo_chofer(chofer_id) -> float:
 
 def alertas_camioneta(c) -> list:
     out = []
-    km_restantes = (c["km_ultimo_aceite"] + c["intervalo_aceite"]) - c["km_actual"]
-    if km_restantes <= 0:
-        out.append(f"🛢️ Cambio de aceite VENCIDO ({-km_restantes:,} km de más)")
-    elif km_restantes <= 1000:
-        out.append(f"🛢️ Cambio de aceite en {km_restantes:,} km")
+    if c.get("fecha_ultimo_aceite"):
+        toca = mas_un_mes(date.fromisoformat(c["fecha_ultimo_aceite"]))
+        dias = (toca - date.today()).days
+        if dias < 0:
+            out.append(f"🛢️ Cambio de aceite VENCIDO desde el {toca:%d/%m/%Y}")
+        elif dias <= 7:
+            out.append(f"🛢️ Cambio de aceite el {toca:%d/%m/%Y} (en {dias} días)")
+    else:
+        out.append("🛢️ Falta registrar la fecha del último cambio de aceite")
     if c.get("proxima_verificacion"):
         dias = (date.fromisoformat(c["proxima_verificacion"]) - date.today()).days
         if dias < 0:
@@ -187,7 +197,7 @@ def admin_resumen():
         with st.container(border=True):
             col1, col2 = st.columns([2, 1])
             col1.markdown(f"**{cam['nombre']}** · {cam.get('placas') or 'sin placas'}")
-            col1.caption(f"Chofer: {choferes.get(chofer_id, '— sin asignar —')} · {cam['km_actual']:,} km")
+            col1.caption(f"Chofer: {choferes.get(chofer_id, '— sin asignar —')}")
             if chofer_id:
                 s = saldo_chofer(chofer_id)
                 col2.metric("Debe" if s > 0 else "Saldo", money(abs(s)))
@@ -205,11 +215,11 @@ def admin_camionetas():
             nombre = st.text_input("Nombre (ej. Camioneta 1)")
             placas = st.text_input("Placas")
             cuota = st.number_input("Cuota semanal", min_value=0.0, step=100.0)
-            km = st.number_input("Kilometraje actual", min_value=0, step=100)
+            aceite = st.date_input("Último cambio de aceite", value=date.today(), format="DD/MM/YYYY")
             if st.form_submit_button("Guardar") and nombre:
                 q("camionetas").insert(
                     {"nombre": nombre, "placas": placas, "cuota_semanal": cuota,
-                     "km_actual": int(km), "km_ultimo_aceite": int(km)}
+                     "fecha_ultimo_aceite": aceite.isoformat()}
                 ).execute()
                 st.success("Camioneta agregada.")
                 st.rerun()
@@ -222,23 +232,22 @@ def admin_camionetas():
                 c1, c2 = st.columns(2)
                 cuota = c1.number_input("Cuota semanal", value=float(cam["cuota_semanal"]), step=100.0)
                 placas = c2.text_input("Placas", value=cam.get("placas") or "")
-                c3, c4, c5 = st.columns(3)
-                km = c3.number_input("Km actual", value=int(cam["km_actual"]), step=100)
-                km_ac = c4.number_input("Km último cambio de aceite", value=int(cam["km_ultimo_aceite"]), step=100)
-                intervalo = c5.number_input("Cambio de aceite cada (km)", value=int(cam["intervalo_aceite"]), step=500)
+                aceite_actual = date.fromisoformat(cam["fecha_ultimo_aceite"]) if cam.get("fecha_ultimo_aceite") else None
+                aceite = st.date_input("Último cambio de aceite", value=aceite_actual, format="DD/MM/YYYY")
+                if aceite:
+                    st.caption(f"Siguiente cambio: {mas_un_mes(aceite):%d/%m/%Y}")
                 verif_actual = date.fromisoformat(cam["proxima_verificacion"]) if cam.get("proxima_verificacion") else None
                 verif = st.date_input("Próxima verificación", value=verif_actual, format="DD/MM/YYYY")
                 if st.form_submit_button("Guardar cambios", type="primary"):
                     q("camionetas").update(
                         {"chofer_id": opciones[chofer], "cuota_semanal": cuota, "placas": placas,
-                         "km_actual": int(km), "km_ultimo_aceite": int(km_ac),
-                         "intervalo_aceite": int(intervalo),
+                         "fecha_ultimo_aceite": aceite.isoformat() if aceite else None,
                          "proxima_verificacion": verif.isoformat() if verif else None}
                     ).eq("id", cam["id"]).execute()
                     st.success("Guardado.")
                     st.rerun()
             if st.button("🛢️ Registrar cambio de aceite hoy", key=f"aceite_{cam['id']}"):
-                q("camionetas").update({"km_ultimo_aceite": cam["km_actual"]}).eq("id", cam["id"]).execute()
+                q("camionetas").update({"fecha_ultimo_aceite": date.today().isoformat()}).eq("id", cam["id"]).execute()
                 st.rerun()
 
 
@@ -377,7 +386,7 @@ def chofer_inicio(user):
         c = cam[0]
         with st.container(border=True):
             st.markdown(f"**{c['nombre']}** · {c.get('placas') or ''}")
-            st.caption(f"Cuota semanal: {money(c['cuota_semanal'])} · {c['km_actual']:,} km")
+            st.caption(f"Cuota semanal: {money(c['cuota_semanal'])}")
             for al in alertas_camioneta(c):
                 st.warning(al)
     else:
