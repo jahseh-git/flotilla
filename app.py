@@ -146,6 +146,10 @@ h1, h2, h1 span, h2 span, [data-testid="stHeading"] h1, [data-testid="stHeading"
   [data-testid="stMain"] .block-container { padding-bottom:7rem !important; }
   [class*="st-key-tiles-"] button { min-height:84px !important; }
 }
+
+/* sin el ícono de enlace/copiar que sale al pasar sobre los títulos */
+[data-testid="stHeaderActionElements"], [data-testid="stHeadingWithActionElements"] a[href^="#"],
+.stMarkdown h1 a, .stMarkdown h2 a, .stMarkdown h3 a, .stMarkdown h4 a, a.anchor-link { display:none !important; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -509,7 +513,7 @@ def pantalla_login():
 
 # ---------------------------------------------------------------- vistas admin
 def ir(pagina: str):
-    st.session_state.pagina = pagina
+    st.session_state.ir_a = pagina  # se aplica al menú al inicio de la siguiente carga
     st.session_state.pop("cal_dia", None)
     st.rerun()
 
@@ -1309,11 +1313,16 @@ def main():
 
     # menú en botones arriba: cómodo para el dedo en el celular
     opciones = list(paginas)
+    destino = st.session_state.pop("ir_a", None)
+    if destino in opciones:
+        st.session_state.pagina = destino
+        st.session_state.nav_pills = destino  # mueve también el botón resaltado del menú
     if st.session_state.get("pagina") not in opciones:
         st.session_state.pagina = opciones[0]
     with st.container(key="nav"):
-        elegido = st.pills("Menú", opciones, default=st.session_state.pagina,
-                           label_visibility="collapsed", key="nav_pills")
+        if st.session_state.get("nav_pills") not in opciones:
+            st.session_state.nav_pills = st.session_state.pagina
+        elegido = st.pills("Menú", opciones, label_visibility="collapsed", key="nav_pills")
     if elegido and elegido != st.session_state.pagina:
         st.session_state.pagina = elegido
         st.session_state.pop("cal_dia", None)
