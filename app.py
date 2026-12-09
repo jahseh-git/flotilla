@@ -652,14 +652,42 @@ def subir_documento(archivo, carpeta, tabla, campo, fila_id, nombre):
     st.rerun()
 
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def _bytes_documento(path: str) -> bytes:
+    return db.storage.from_(BUCKET).download(path)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _paginas_pdf(path: str, max_paginas: int = 12) -> list:
+    import fitz  # PyMuPDF
+    doc = fitz.open(stream=_bytes_documento(path), filetype="pdf")
+    return [doc[i].get_pixmap(dpi=110).tobytes("png") for i in range(min(len(doc), max_paginas))]
+
+
+def ver_documento(path: str, nombre: str, key: str):
+    """Muestra el documento dentro de la misma página (PDF convertido a imágenes)."""
+    try:
+        with st.spinner("Abriendo..."):
+            if path.lower().endswith(".pdf"):
+                for img in _paginas_pdf(path):
+                    st.image(img, use_container_width=True)
+                datos, tipo, ext = _bytes_documento(path), "application/pdf", ".pdf"
+            else:
+                datos = _bytes_documento(path)
+                st.image(datos, use_container_width=True)
+                tipo, ext = "image/jpeg", os.path.splitext(path)[1]
+        st.download_button("⬇️ Descargar", datos, file_name=f"{nombre}{ext}", mime=tipo,
+                           use_container_width=True, key=f"dl_{key}")
+    except Exception:
+        st.error("No se pudo abrir el documento. Intenta de nuevo en un momento.")
+
+
 def bloque_documento(titulo, icono, path, key, carpeta, tabla, campo, fila_id):
     st.markdown(f"**{icono} {titulo}**")
     if path:
-        c1, c2 = st.columns([1, 1])
-        c1.success("✅ Cargada")
-        url = url_firmada(path)
-        if url:
-            c2.link_button("👁️ Ver", url, use_container_width=True)
+        st.success("✅ Cargada")
+        with st.expander("👁️ Ver"):
+            ver_documento(path, titulo, key)
     else:
         st.warning("⚠️ Falta subirla")
     arch = st.file_uploader(("📤 Reemplazar" if path else "📤 Subir") + " (PDF o foto)",
@@ -1204,15 +1232,10 @@ def mostrar_documento(titulo, icono, path, nota=None):
         if not path:
             st.caption("Todavía no está cargado.")
             return
-        url = url_firmada(path)
-        if not url:
-            st.error("No se pudo abrir. Intenta de nuevo en un momento.")
-            return
-        st.link_button(f"Abrir {titulo.lower()}", url, type="primary", use_container_width=True)
-        if not path.lower().endswith(".pdf"):
-            st.image(url, use_container_width=True)
         if nota:
             st.caption(nota)
+        with st.expander(f"👁️ Ver {titulo.lower()}"):
+            ver_documento(path, titulo, f"ch_{titulo}")
 
 
 def chofer_documentos(user):
