@@ -2019,8 +2019,109 @@ def burbuja_asistente(user):
                 st.rerun()
 
 
+# ---------------------------------------------------------------- decoraciones por temporada
+FIESTAS = {
+    "navidad":       {"msg": "🎄 ¡Felices fiestas!", "caen": ["❄️", "❅", "❆"], "colores": ["#c62828", "#2e7d32", "#f9a825"], "papel": False},
+    "anonuevo":      {"msg": "🎆 ¡Feliz Año Nuevo!", "caen": ["🎉", "✨", "🎊"], "colores": ["#f9a825", "#ffffff", "#ff4d6d"], "papel": False},
+    "reyes":         {"msg": "👑 ¡Feliz Día de Reyes! Hoy hay rosca", "caen": ["👑", "✨"], "colores": ["#f9a825", "#6a1b9a", "#c62828"], "papel": False},
+    "candelaria":    {"msg": "🫔 Día de la Candelaria: ¿a quién le tocó el muñeco?", "caen": ["🫔"], "colores": ["#f9a825", "#8d6e63", "#2e7d32"], "papel": False},
+    "sanvalentin":   {"msg": "💘 ¡Feliz día del amor y la amistad!", "caen": ["💖", "💕", "❤️"], "colores": ["#e91e63", "#ff80ab", "#ffffff"], "papel": False},
+    "bandera":       {"msg": "🇲🇽 Día de la Bandera", "caen": ["🇲🇽"], "colores": ["#006847", "#ffffff", "#ce1126"], "papel": True},
+    "trabajo":       {"msg": "🛠️ ¡Feliz Día del Trabajo!", "caen": ["🛠️"], "colores": ["#f9a825", "#1565c0", "#ffffff"], "papel": False},
+    "nino":          {"msg": "🎈 ¡Feliz Día del Niño!", "caen": ["🎈", "🪁"], "colores": ["#29b6f6", "#ffca28", "#ef5350"], "papel": False},
+    "madres":        {"msg": "🌷 ¡Feliz Día de las Madres!", "caen": ["🌷", "🌸", "💐"], "colores": ["#ec407a", "#ffffff", "#ab47bc"], "papel": True},
+    "patrio":        {"msg": "🇲🇽 Mes patrio", "caen": [], "colores": ["#006847", "#ffffff", "#ce1126"], "papel": True},
+    "independencia": {"msg": "🇲🇽 ¡Viva México! Feliz Día de la Independencia", "caen": ["🇲🇽", "🎉"], "colores": ["#006847", "#ffffff", "#ce1126"], "papel": True},
+    "muertos":       {"msg": "💀🌼 Día de Muertos", "caen": ["🌼", "🏵️"], "colores": ["#ff6f00", "#8e24aa", "#e91e63", "#00acc1", "#fdd835"], "papel": True},
+    "revolucion":    {"msg": "🎖️ Aniversario de la Revolución Mexicana", "caen": [], "colores": ["#006847", "#ffffff", "#ce1126"], "papel": True},
+    "guadalupe":     {"msg": "🌹 Día de la Virgen de Guadalupe", "caen": ["🌹"], "colores": ["#c62828", "#2e7d32", "#f9a825"], "papel": False},
+}
+
+
+def fiesta_de_hoy(d: date):
+    m, dd = d.month, d.day
+    if (m, dd) in [(12, 31), (1, 1)]:
+        return "anonuevo"
+    if (m, dd) == (1, 6):
+        return "reyes"
+    if (m, dd) == (2, 2):
+        return "candelaria"
+    if (m, dd) == (2, 14):
+        return "sanvalentin"
+    if (m, dd) == (2, 24):
+        return "bandera"
+    if (m, dd) == (4, 30):
+        return "nino"
+    if (m, dd) == (5, 1):
+        return "trabajo"
+    if (m, dd) == (5, 10):
+        return "madres"
+    if m == 9 and dd in (15, 16):
+        return "independencia"
+    if m == 9:
+        return "patrio"
+    if (m == 10 and dd == 31) or (m == 11 and dd <= 2):
+        return "muertos"
+    if (m, dd) == (11, 20):
+        return "revolucion"
+    if (m, dd) == (12, 12):
+        return "guadalupe"
+    if (m == 12) or (m == 1 and dd <= 5):
+        return "navidad"
+    return None
+
+
+def decoraciones():
+    """Adornos según la fecha (hora de México). Para probar: agrega ?fiesta=independencia al link."""
+    import random
+    try:
+        clave = st.query_params.get("fiesta") or fiesta_de_hoy(ahora().date())
+    except Exception:
+        clave = fiesta_de_hoy(ahora().date())
+    f = FIESTAS.get(clave)
+    if not f:
+        return
+    rnd = random.Random(clave)  # siempre igual en la misma fiesta (no "brinca" al recargar)
+    cols = f["colores"]
+    # papel picado arriba
+    papel = ""
+    if f["papel"]:
+        banderas = "".join(f'<span style="background:{cols[i % len(cols)]}"></span>' for i in range(40))
+        papel = f'<div class="papel-picado">{banderas}</div>'
+    # cosas que caen
+    caen = ""
+    if f["caen"]:
+        items = []
+        for i in range(14):
+            simbolo = f["caen"][i % len(f["caen"])]
+            items.append(f'<span style="left:{rnd.randint(0, 98)}%;animation-duration:{rnd.uniform(9, 18):.1f}s;'
+                         f'animation-delay:{rnd.uniform(0, 12):.1f}s;font-size:{rnd.uniform(.9, 1.6):.2f}rem">{simbolo}</span>')
+        caen = f'<div class="cae">{"".join(items)}</div>'
+    franja = "linear-gradient(90deg," + ",".join(cols) + ")"
+    st.markdown(f"""
+<style>
+.cae {{ position:fixed; inset:0; pointer-events:none; z-index:999; overflow:hidden; }}
+.cae span {{ position:absolute; top:-40px; opacity:.85; animation:caer linear infinite; }}
+@keyframes caer {{ 0% {{ transform:translateY(-40px) rotate(0deg); }} 100% {{ transform:translateY(110vh) rotate(360deg); }} }}
+.papel-picado {{ position:fixed; top:0; left:0; right:0; height:26px; display:flex; z-index:998; pointer-events:none;
+  filter:drop-shadow(0 3px 4px rgba(0,0,0,.3)); }}
+.papel-picado span {{ flex:1; clip-path:polygon(0 0,100% 0,100% 70%,80% 100%,60% 72%,40% 100%,20% 72%,0 100%);
+  margin:0 1px; opacity:.92; animation:ondear 3s ease-in-out infinite; transform-origin:top; }}
+.papel-picado span:nth-child(odd) {{ animation-delay:.4s; }}
+@keyframes ondear {{ 0%,100% {{ transform:rotate(-2deg); }} 50% {{ transform:rotate(2deg); }} }}
+.fiesta-msg {{ background:{franja}; color:#fff; font-weight:800; text-align:center; border-radius:14px;
+  padding:8px 12px; margin:6px 0 10px; text-shadow:0 1px 4px rgba(0,0,0,.55); animation:fadeUp .6s ease both; }}
+@media (max-width:700px) {{ .cae span:nth-child(n+8) {{ display:none; }} }}
+@media (prefers-reduced-motion: reduce) {{ .cae {{ display:none; }} .papel-picado span {{ animation:none; }} }}
+</style>
+{papel}{caen}
+<div class="fiesta-msg">{f["msg"]}</div>
+""", unsafe_allow_html=True)
+
+
 # ---------------------------------------------------------------- main
 def main():
+    decoraciones()
     if not rows(q("usuarios").select("id").limit(1).execute()):
         pantalla_setup()
         return
