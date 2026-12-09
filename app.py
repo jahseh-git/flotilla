@@ -239,8 +239,8 @@ def saludo() -> str:
     return "Buenas noches 🌙"
 
 
-if "oscuro" not in st.session_state:  # automático según la hora: claro de 7 am a 7 pm
-    st.session_state.oscuro = not (7 <= ahora().hour < 19)
+if "oscuro" not in st.session_state:  # siempre inicia en modo oscuro; cada quien lo cambia con 🌙
+    st.session_state.oscuro = True
 
 
 def modo_ligero() -> bool:
