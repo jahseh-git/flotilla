@@ -10,6 +10,7 @@ Datos guardados en Supabase. Llaves en Streamlit > Settings > Secrets:
 """
 
 import hashlib
+import unicodedata
 from html import escape as esc
 import hmac
 import os
@@ -205,6 +206,13 @@ def check_pw(pw: str, stored: str) -> bool:
 
 
 # ---------------------------------------------------------------- utilidades
+def norm_usuario(txt: str) -> str:
+    """'José ' -> 'jose': sin acentos, sin mayúsculas, sin espacios."""
+    t = unicodedata.normalize("NFKD", txt or "")
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    return t.lower().replace(" ", "").strip()
+
+
 def money(x) -> str:
     return f"${float(x or 0):,.2f}"
 
@@ -334,7 +342,7 @@ def pantalla_setup():
     st.write("Crea tu cuenta de administrador principal.")
     with st.form("setup"):
         nombre = st.text_input("Tu nombre")
-        usuario = st.text_input("Usuario").strip().lower()
+        usuario = norm_usuario(st.text_input("Usuario"))
         pw = st.text_input("Contraseña", type="password")
         pw2 = st.text_input("Repite la contraseña", type="password")
         if st.form_submit_button("Crear administrador", type="primary"):
@@ -358,8 +366,9 @@ INACTIVIDAD_MIN = 30
 
 
 def intentar_login(usuario: str, pw: str):
-    r = rows(q("usuarios").select("*").eq("usuario", usuario).execute())
-    u = r[0] if r else None
+    usuario = norm_usuario(usuario)
+    r = rows(q("usuarios").select("*").execute())  # pocos usuarios: se comparan ya normalizados
+    u = next((x for x in r if norm_usuario(x["usuario"]) == usuario), None)
     ahora_utc = datetime.now(ZoneInfo("UTC"))
     if u and u.get("bloqueado_hasta"):
         hasta = datetime.fromisoformat(u["bloqueado_hasta"].replace("Z", "+00:00"))
@@ -418,7 +427,7 @@ def pantalla_login():
         if st.session_state.pop("expirada", False):
             st.info("Tu sesión se cerró por inactividad. Vuelve a entrar.")
         with st.form("login"):
-            usuario = st.text_input("👤 Usuario").strip().lower()
+            usuario = st.text_input("👤 Usuario")
             pw = st.text_input("🔒 Contraseña", type="password")
             if st.form_submit_button("Entrar  →", type="primary", use_container_width=True):
                 intentar_login(usuario, pw)
@@ -636,14 +645,15 @@ def admin_usuarios():
     with st.expander("➕ Crear usuario"):
         with st.form("nuevo_usuario", clear_on_submit=True):
             nombre = st.text_input("Nombre completo")
-            usuario = st.text_input("Usuario (para entrar)").strip().lower()
+            usuario = norm_usuario(st.text_input("Usuario (para entrar)"))
+            st.caption("No importan mayúsculas ni acentos: 'José' y 'jose' entran igual.")
             pw = st.text_input("Contraseña", type="password")
             rol = st.selectbox("Tipo", ["chofer", "admin"],
                                format_func=lambda r: "Chofer" if r == "chofer" else "Administrador")
             if st.form_submit_button("Crear"):
                 if not (nombre and usuario and len(pw) >= 8):
                     st.error("Llena todo (contraseña mínimo 8 caracteres).")
-                elif rows(q("usuarios").select("id").eq("usuario", usuario).execute()):
+                elif any(norm_usuario(x["usuario"]) == usuario for x in usuarios()):
                     st.error("Ese usuario ya existe.")
                 else:
                     q("usuarios").insert({"nombre": nombre, "usuario": usuario,
