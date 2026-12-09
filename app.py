@@ -215,6 +215,9 @@ header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stDecor
 
 .leyenda-g { display:flex; gap:16px; font-size:.82rem; color:#aab4d4; margin:-6px 0 12px 6px; }
 .leyenda-g span::before { content:""; display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:6px; background:var(--c); }
+
+.reloj-ligero { background:#18213A; border:1px solid #2f3f72; border-radius:16px; padding:12px; text-align:center; color:#c9d2ea; }
+.reloj-ligero b { font-size:1.6rem; color:#fff; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -240,17 +243,38 @@ if "oscuro" not in st.session_state:  # automático según la hora: claro de 7 a
     st.session_state.oscuro = not (7 <= ahora().hour < 19)
 
 
+def modo_ligero() -> bool:
+    """Modo ligero para señal débil: sin Tierra 3D, sin adornos ni animaciones. Se activa con el botón ⚡ o con ?ligero=1."""
+    if "ligero" not in st.session_state:
+        try:
+            st.session_state.ligero = st.query_params.get("ligero") == "1"
+        except Exception:
+            st.session_state.ligero = False
+    return st.session_state.ligero
+
+
 def boton_tema():
     st.toggle("🌙 Modo oscuro", key="oscuro")
 
 
 def reloj(alto=200):
+    if modo_ligero():
+        st.markdown(f"<div class='reloj-ligero'><b>{ahora():%I:%M %p}</b><br>"
+                    f"{DIAS[ahora().weekday()]} {ahora():%d/%m/%Y}</div>", unsafe_allow_html=True)
+        return
+    _reloj_3d(alto)
+
+
+def _reloj_3d(alto=200):
     """Reloj con la Tierra real (fotos de la NASA) iluminada como en este momento: de día se ve México
     con luz del sol; de noche, las luces de las ciudades. Cambia poco a poco con la hora real."""
     components.html("""
 <div id="esc" style="position:relative;height:190px;border-radius:22px;overflow:hidden;background:#000;
   font-family:-apple-system,'Segoe UI',sans-serif;box-shadow:0 10px 26px rgba(0,0,0,.45)">
+  <canvas id="cielo" style="position:absolute;inset:0;width:100%;height:100%"></canvas>
   <div id="gl" style="position:absolute;inset:0"></div>
+  <div id="visita" style="position:absolute;left:-60px;top:40px;font-size:26px;opacity:0;pointer-events:none;
+    filter:drop-shadow(0 0 8px rgba(120,255,160,.7))"></div>
   <div style="position:absolute;left:0;right:0;top:14px;display:flex;flex-direction:column;align-items:center;
     color:#fff;text-shadow:0 2px 12px rgba(0,0,0,.8);pointer-events:none">
     <div id="h" style="font-size:2.1rem;font-weight:700;letter-spacing:.01em;white-space:nowrap"></div>
@@ -265,11 +289,48 @@ function texto(){const d=new Date();
  document.getElementById('f').textContent=d.toLocaleDateString('es-MX',{...Z,weekday:'long',day:'numeric',month:'long'});}
 texto();setInterval(texto,1000);
 
+// ---- cielo vivo: estrellas que titilan, estrellas fugaces y visitas sorpresa
+(function(){
+ const cv=document.getElementById('cielo'), cx=cv.getContext('2d'), esc=document.getElementById('esc');
+ function tam(){cv.width=esc.clientWidth*2;cv.height=esc.clientHeight*2}tam();
+ const est=[...Array(110)].map(()=>({x:Math.random(),y:Math.random()*.75,r:Math.random()*1.6+.4,
+   f:Math.random()*6.28,v:.6+Math.random()*2.2,b:.3+Math.random()*.7}));
+ let fugaz=null, proxFugaz=performance.now()+2500;
+ function cuadro(t){
+  cx.clearRect(0,0,cv.width,cv.height);
+  for(const e of est){const a=e.b*(.35+.65*(.5+.5*Math.sin(t/1000*e.v+e.f)));
+   cx.globalAlpha=a;cx.fillStyle='#fff';cx.beginPath();cx.arc(e.x*cv.width,e.y*cv.height,e.r,0,6.28);cx.fill();
+   if(e.r>1.6&&a>.8){cx.globalAlpha=a*.35;cx.fillRect(e.x*cv.width-6,e.y*cv.height-.5,12,1);cx.fillRect(e.x*cv.width-.5,e.y*cv.height-6,1,12)}}
+  if(!fugaz&&t>proxFugaz){fugaz={x:Math.random()*cv.width*.7,y:Math.random()*cv.height*.3,vx:9+Math.random()*6,vy:3+Math.random()*3,vida:1}}
+  if(fugaz){const f=fugaz;f.x+=f.vx;f.y+=f.vy;f.vida-=.018;
+   const g=cx.createLinearGradient(f.x,f.y,f.x-f.vx*9,f.y-f.vy*9);g.addColorStop(0,'rgba(255,255,255,'+f.vida+')');g.addColorStop(1,'rgba(255,255,255,0)');
+   cx.globalAlpha=1;cx.strokeStyle=g;cx.lineWidth=2.2;cx.beginPath();cx.moveTo(f.x,f.y);cx.lineTo(f.x-f.vx*9,f.y-f.vy*9);cx.stroke();
+   if(f.vida<=0||f.x>cv.width){fugaz=null;proxFugaz=t+4000+Math.random()*7000}}
+  cx.globalAlpha=1;requestAnimationFrame(cuadro);}
+ requestAnimationFrame(cuadro);
+ // visitas: ovni, cohete, satélite o un marciano saludando
+ const v=document.getElementById('visita');
+ function visita(){
+  const quien=['🛸','🛸','👽','🚀','🛰️'][Math.floor(Math.random()*5)], W=esc.clientWidth, izq=Math.random()<.5;
+  v.textContent=quien;v.style.top=(18+Math.random()*50)+'px';
+  const ida=izq?[-60,W+60]:[W+60,-60], volteo=izq?1:-1;
+  v.animate([{transform:`translateX(${ida[0]}px) translateY(0) scaleX(${quien==='🚀'?volteo:1})`,opacity:0},
+   {opacity:1,offset:.1},
+   {transform:`translateX(${(ida[0]+ida[1])/2}px) translateY(${quien==='👽'?-14:-8}px) rotate(${quien==='🛸'?8:0}deg) scaleX(${quien==='🚀'?volteo:1})`},
+   {opacity:1,offset:.9},
+   {transform:`translateX(${ida[1]}px) translateY(0) scaleX(${quien==='🚀'?volteo:1})`,opacity:0}],
+   {duration:quien==='🛰️'?14000:7000+Math.random()*3000,easing:'ease-in-out'});
+  setTimeout(visita,18000+Math.random()*22000);}
+ setTimeout(visita,5000);
+})();
+
 const BASE='https://cdn.jsdelivr.net/gh/mrdoob/three.js@r160/examples/textures/planets/';
 try{
+ const red=navigator.connection||{};
+ if(red.saveData||['slow-2g','2g','3g'].includes(red.effectiveType)) throw 'señal débil: sin 3D';  // no descarga la Tierra
  const THREE=await import('https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js');
  const cont=document.getElementById('gl'), W=cont.clientWidth, H=cont.clientHeight;
- const ren=new THREE.WebGLRenderer({antialias:true,alpha:false});
+ const ren=new THREE.WebGLRenderer({antialias:true,alpha:true});ren.setClearColor(0x000000,0);
  ren.setPixelRatio(Math.min(devicePixelRatio,2));ren.setSize(W,H);cont.appendChild(ren.domElement);
  const scene=new THREE.Scene(), cam=new THREE.PerspectiveCamera(32,W/H,.1,100);
  cam.position.set(0,0,3.2);
@@ -278,11 +339,6 @@ try{
        nubes=tl.load(BASE+'earth_clouds_1024.png');
  [dia,noche,nubes].forEach(t=>{t.colorSpace=THREE.SRGBColorSpace;t.anisotropy=8});
 
- // estrellas
- const g=new THREE.BufferGeometry(), pts=[];
- for(let i=0;i<900;i++){const v=new THREE.Vector3().randomDirection().multiplyScalar(40);pts.push(v.x,v.y,v.z)}
- g.setAttribute('position',new THREE.Float32BufferAttribute(pts,3));
- scene.add(new THREE.Points(g,new THREE.PointsMaterial({color:0xffffff,size:.07,transparent:true,opacity:.8})));
 
  const sol=new THREE.Vector3(1,0,0);
  const solLocal=new THREE.Vector3(1,0,0);
@@ -669,6 +725,8 @@ def pantalla_login():
     arriba_izq, arriba_der = st.columns([3, 1])
     with arriba_der:
         boton_tema()
+        modo_ligero()
+        st.toggle("⚡ Poca señal", key="ligero", help="Carga más rápido: sin animaciones ni Tierra 3D")
     st.markdown(f"""
 <div class="hero">
   <div class="hero-badge">🚐 {saludo().upper()}</div>
@@ -872,7 +930,21 @@ def _paginas_pdf(path: str, max_paginas: int = 12) -> list:
 
 
 def ver_documento(path: str, nombre: str, key: str):
-    """Muestra el documento dentro de la misma página (PDF convertido a imágenes)."""
+    """Muestra el documento dentro de la misma página (PDF convertido a imágenes).
+    En modo ligero primero ofrece descargarlo (pesa menos) y solo lo dibuja si se pide."""
+    if modo_ligero():
+        try:
+            datos = _bytes_documento(path)
+            ext = os.path.splitext(path)[1] or ".pdf"
+            st.download_button("⬇️ Descargar al teléfono", datos, file_name=f"{nombre}{ext}",
+                               mime="application/pdf" if ext == ".pdf" else "image/jpeg",
+                               use_container_width=True, type="primary", key=f"dl_l_{key}")
+            st.caption("Una vez descargado, lo puedes abrir aunque no tengas señal.")
+            if not st.button("👁️ Verlo aquí (usa más datos)", key=f"ver_l_{key}", use_container_width=True):
+                return
+        except Exception:
+            st.error("No se pudo descargar. Intenta de nuevo cuando tengas un poco más de señal.")
+            return
     try:
         with st.spinner("Abriendo..."):
             if path.lower().endswith(".pdf"):
@@ -2461,6 +2533,8 @@ def decoraciones():
     """Adornos según la fecha (hora de México). Para probar: agrega ?fiesta=independencia al link.
     Se dibujan directo en la página (no dentro de una sección) para que queden fijos arriba y caigan por toda la pantalla."""
     import json
+    if modo_ligero():
+        return
     try:
         clave = st.query_params.get("fiesta") or fiesta_de_hoy(ahora().date())
     except Exception:
@@ -2542,6 +2616,9 @@ D.body.appendChild(raiz);
 
 # ---------------------------------------------------------------- main
 def main():
+    if modo_ligero():
+        st.markdown("""<style>*,*::before,*::after{animation:none !important;transition:none !important}
+.hero::after,.st-key-burbuja [data-stale]{display:none}</style>""", unsafe_allow_html=True)
     decoraciones()
     if not rows(q("usuarios").select("id").limit(1).execute()):
         pantalla_setup()
@@ -2601,9 +2678,12 @@ def main():
 
     # barra superior: usuario + salir (visible también en celular)
     with st.container(key="top"):
-        t1, t0, t2 = st.columns([3, 1, 1.3], vertical_alignment="center")
+        t1, tl, t0, t2 = st.columns([3, 1, 1, 1.3], vertical_alignment="center")
     t1.markdown(f"<div class='topbar'>👤 <b>{esc(user['nombre'].split()[0])}</b> · "
                 f"{ahora():%H:%M}</div>", unsafe_allow_html=True)
+    modo_ligero()
+    with tl:
+        st.toggle("⚡", key="ligero", help="Modo ligero: para cuando hay poca señal")
     with t0:
         st.toggle("🌙", key="oscuro")
     if t2.button("Salir", use_container_width=True, key="salir"):
