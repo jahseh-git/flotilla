@@ -487,11 +487,11 @@ def admin_camionetas():
         with st.form("nueva_cam", clear_on_submit=True):
             nombre = st.text_input("Nombre (ej. Camioneta 1)")
             placas = st.text_input("Placas")
-            cuota = st.number_input("Cuota semanal", min_value=0.0, step=100.0)
+            cuota = st.number_input("💵 Cuota por día", min_value=0.0, step=50.0)
             aceite = st.date_input("Último cambio de aceite", value=date.today(), format="DD/MM/YYYY")
             if st.form_submit_button("Guardar") and nombre:
                 q("camionetas").insert(
-                    {"nombre": nombre, "placas": placas, "cuota_semanal": cuota,
+                    {"nombre": nombre, "placas": placas, "cuota_diaria": cuota,
                      "fecha_ultimo_aceite": aceite.isoformat()}
                 ).execute()
                 st.success("Camioneta agregada.")
@@ -503,7 +503,8 @@ def admin_camionetas():
                 actual = next((n for n, i in opciones.items() if i == cam.get("chofer_id")), "— sin asignar —")
                 chofer = st.selectbox("Chofer asignado", list(opciones), index=list(opciones).index(actual))
                 c1, c2 = st.columns(2)
-                cuota = c1.number_input("Cuota semanal", value=float(cam["cuota_semanal"]), step=100.0)
+                cuota = c1.number_input("💵 Cuota por día", value=float(cam.get("cuota_diaria") or 0), step=50.0)
+                c1.caption(f"≈ {money((cam.get('cuota_diaria') or 0) * 6)} por semana (lunes a sábado)")
                 placas = c2.text_input("Placas", value=cam.get("placas") or "")
                 aceite_actual = date.fromisoformat(cam["fecha_ultimo_aceite"]) if cam.get("fecha_ultimo_aceite") else None
                 aceite = st.date_input("Último cambio de aceite", value=aceite_actual, format="DD/MM/YYYY")
@@ -512,8 +513,10 @@ def admin_camionetas():
                 verif_actual = date.fromisoformat(cam["proxima_verificacion"]) if cam.get("proxima_verificacion") else None
                 verif = st.date_input("Próxima verificación", value=verif_actual, format="DD/MM/YYYY")
                 if st.form_submit_button("Guardar cambios", type="primary"):
+                    cambio_chofer = opciones[chofer] != cam.get("chofer_id")
                     q("camionetas").update(
-                        {"chofer_id": opciones[chofer], "cuota_semanal": cuota, "placas": placas,
+                        {"chofer_id": opciones[chofer], "cuota_diaria": cuota, "placas": placas,
+                         **({"asignado_desde": max(ahora().date(), INICIO).isoformat()} if cambio_chofer else {}),
                          "fecha_ultimo_aceite": aceite.isoformat() if aceite else None,
                          "proxima_verificacion": verif.isoformat() if verif else None}
                     ).eq("id", cam["id"]).execute()
@@ -607,19 +610,7 @@ def admin_cuotas():
     n = selector_semana(key="sem_cuotas")
     sem = inicio_semana(n)
 
-    cams = [c for c in camionetas() if c.get("chofer_id") and float(c["cuota_semanal"]) > 0]
-    ya = {r["camioneta_id"] for r in rows(q("cargos").select("camioneta_id").eq("semana", sem.isoformat()).execute())}
-    faltan = [c for c in cams if c["id"] not in ya]
-    if faltan:
-        if st.button(f"📌 Cargar la cuota de la Semana {n} a {len(faltan)} choferes", type="primary"):
-            q("cargos").insert(
-                [{"chofer_id": c["chofer_id"], "camioneta_id": c["id"], "semana": sem.isoformat(),
-                  "monto": c["cuota_semanal"]} for c in faltan]
-            ).execute()
-            st.success("Cuotas cargadas.")
-            st.rerun()
-    elif cams:
-        st.success(f"Las cuotas de la Semana {n} ya están cargadas.")
+    st.caption("La cuota se carga sola cada día trabajado (lunes a sábado, sin contar descansos).")
 
     nombres = {u["id"]: u["nombre"] for u in usuarios("chofer")}
     cargos = rows(q("cargos").select("*").eq("semana", sem.isoformat()).execute())
@@ -629,18 +620,23 @@ def admin_cuotas():
         pagado[p["chofer_id"]] = pagado.get(p["chofer_id"], 0) + float(p["monto"])
     cam_nom = {c["id"]: c["nombre"] for c in camionetas()}
 
-    tabla = []
+    agrupado = {}
     for c in cargos:
-        cuota, pag = float(c["monto"]), pagado.get(c["chofer_id"], 0)
+        g = agrupado.setdefault(c["chofer_id"], {"cuota": 0.0, "dias": 0, "cam": c["camioneta_id"]})
+        g["cuota"] += float(c["monto"])
+        g["dias"] += 1
+    tabla = []
+    for chofer_id, g in agrupado.items():
+        cuota, pag = g["cuota"], pagado.get(chofer_id, 0)
         falta = max(0, cuota - pag)
-        tabla.append({"Chofer": nombres.get(c["chofer_id"], "?"), "Camioneta": cam_nom.get(c["camioneta_id"], ""),
-                      "Cuota": money(cuota), "Pagado": money(pag), "Falta": money(falta),
+        tabla.append({"Chofer": nombres.get(chofer_id, "?"), "Camioneta": cam_nom.get(g["cam"], ""),
+                      "Días": g["dias"], "Cuota": money(cuota), "Pagado": money(pag), "Falta": money(falta),
                       "Estado": "✅ Pagada" if falta == 0 else ("🟡 Parcial" if pag > 0 else "⏳ Pendiente")})
     if tabla:
         st.subheader(f"Semana {n}")
         st.dataframe(pd.DataFrame(tabla), hide_index=True, use_container_width=True)
     else:
-        st.info("Esta semana todavía no tiene cuotas cargadas.")
+        st.info("Esta semana todavía no tiene días cobrados.")
 
     st.subheader("Saldo total por chofer")
     data = [{"Chofer": u["nombre"], "Debe en total": money(saldo_chofer(u["id"]))} for u in usuarios("chofer")]
@@ -766,16 +762,17 @@ def chofer_inicio(user):
         c = cam[0]
         with st.container(border=True):
             st.markdown(f"**{c['nombre']}** · {c.get('placas') or ''}")
-            st.caption(f"Cuota semanal: {money(c['cuota_semanal'])}")
+            st.caption(f"Cuota por día: {money(c.get('cuota_diaria') or 0)} · descansa los domingos")
             for al in alertas_camioneta(c):
                 st.warning(al)
     else:
         st.info("No tienes camioneta asignada por ahora.")
 
     st.subheader("Mis movimientos")
-    cargos = rows(q("cargos").select("semana,monto").eq("chofer_id", user["id"]).execute())
+    cargos = rows(q("cargos").select("semana,fecha,monto").eq("chofer_id", user["id"]).execute())
     pagos = rows(q("pagos").select("fecha,semana,monto,estado").eq("chofer_id", user["id"]).execute())
-    movs = [{"Semana": semana_num(date.fromisoformat(c["semana"])), "Concepto": "Cuota semanal",
+    movs = [{"Semana": semana_num(date.fromisoformat(c["semana"])),
+             "Concepto": f"Cuota del {date.fromisoformat(c['fecha']):%d/%m}" if c.get("fecha") else "Cuota",
              "Monto": money(c["monto"]), "Estado": ""} for c in cargos]
     movs += [{"Semana": semana_num(date.fromisoformat(p["semana"] or p["fecha"])), "Concepto": "Pago",
               "Monto": money(p["monto"]), "Estado": p["estado"]} for p in pagos]
@@ -838,6 +835,31 @@ def registrar_pago(user, cam_id, monto, dia):
     st.session_state.pago_ok = {"monto": monto, "fecha": dia.isoformat(), "semana": n}
     st.session_state.pop("cal_dia", None)
     st.rerun()
+
+
+def generar_cargos():
+    """Crea la cuota de cada día trabajado (lun-sáb, sin descansos) hasta hoy. Se puede correr las veces que sea."""
+    hoy = ahora().date()
+    if hoy < INICIO:
+        return
+    nuevos = []
+    for cam in camionetas():
+        diaria = float(cam.get("cuota_diaria") or 0)
+        if not cam.get("chofer_id") or diaria <= 0:
+            continue
+        desde = max(INICIO, date.fromisoformat(cam["asignado_desde"]) if cam.get("asignado_desde") else INICIO)
+        ya = {r["fecha"] for r in rows(q("cargos").select("fecha").eq("camioneta_id", cam["id"])
+                                       .gte("fecha", desde.isoformat()).execute())}
+        extras = descansos_de(cam["id"])
+        d = desde
+        while d <= hoy:
+            if not es_descanso(d, extras) and d.isoformat() not in ya:
+                nuevos.append({"chofer_id": cam["chofer_id"], "camioneta_id": cam["id"], "fecha": d.isoformat(),
+                               "semana": inicio_semana(semana_num(d)).isoformat(), "monto": diaria})
+            d += timedelta(days=1)
+    if nuevos:
+        q("cargos").upsert(nuevos, on_conflict="camioneta_id,fecha", ignore_duplicates=True).execute()
+        _memo.pop("saldos", None)
 
 
 def estado_semanas(chofer_id) -> dict:
@@ -992,6 +1014,8 @@ def admin_descansos():
                 d += timedelta(days=1)
             if nuevos:
                 q("descansos").insert(nuevos).execute()
+                for n_ in nuevos:  # si ya se había cobrado ese día, se quita
+                    q("cargos").delete().eq("camioneta_id", n_["camioneta_id"]).eq("fecha", n_["fecha"]).execute()
             st.toast(f"✅ {len(nuevos)} día(s) de descanso guardados para {cual}")
             st.rerun()
 
@@ -1006,6 +1030,7 @@ def admin_descansos():
         c1.write(f"😴 **{por_id.get(r['camioneta_id'], '?')}** · {DIAS[date.fromisoformat(r['fecha']).weekday()]} {date.fromisoformat(r['fecha']):%d/%m/%Y}")
         if c2.button("🗑️", key=f"del_desc_{r['id']}"):
             q("descansos").delete().eq("id", r["id"]).execute()
+            st.session_state.pop("cargos_al", None)  # vuelve a cobrar ese día si ya pasó
             st.rerun()
 
 
@@ -1074,6 +1099,14 @@ def main():
         st.session_state.expirada = True
         st.rerun()
     st.session_state.ultima_actividad = ahora_ts
+
+    # genera las cuotas diarias pendientes (una vez por sesión al día)
+    if st.session_state.get("cargos_al") != ahora().date().isoformat():
+        try:
+            generar_cargos()
+            st.session_state.cargos_al = ahora().date().isoformat()
+        except Exception:
+            pass
 
     # vuelve a validar que el usuario siga activo
     u = rows(q("usuarios").select("activo,rol").eq("id", user["id"]).execute())
