@@ -427,8 +427,8 @@ def pantalla_login():
         if st.session_state.pop("expirada", False):
             st.info("Tu sesión se cerró por inactividad. Vuelve a entrar.")
         with st.form("login"):
-            usuario = st.text_input("👤 Usuario")
-            pw = st.text_input("🔒 Contraseña", type="password")
+            usuario = st.text_input("👤 Usuario", autocomplete="off")
+            pw = st.text_input("🔒 Contraseña", type="password", autocomplete="new-password")
             if st.form_submit_button("Entrar  →", type="primary", use_container_width=True):
                 intentar_login(usuario, pw)
     st.markdown('<div class="footer">🚐 Camionetas · Control de flotilla</div>', unsafe_allow_html=True)
@@ -722,9 +722,9 @@ def admin_usuarios():
     with st.expander("➕ Crear usuario"):
         with st.form("nuevo_usuario", clear_on_submit=True):
             nombre = st.text_input("Nombre completo")
-            usuario = norm_usuario(st.text_input("Usuario (para entrar)"))
+            usuario = norm_usuario(st.text_input("Usuario (para entrar)", autocomplete="off"))
             st.caption("No importan mayúsculas ni acentos: 'José' y 'jose' entran igual.")
-            pw = st.text_input("Contraseña", type="password")
+            pw = st.text_input("Contraseña", type="password", autocomplete="new-password")
             rol = st.selectbox("Tipo", ["chofer", "admin"],
                                format_func=lambda r: "Chofer" if r == "chofer" else "Administrador")
             if st.form_submit_button("Crear"):
@@ -744,7 +744,7 @@ def admin_usuarios():
         estado = "" if u["activo"] else " · ⛔ desactivado"
         with st.expander(f"{u['nombre']} ({u['usuario']}) · {etiqueta}{estado}"):
             with st.form(f"pw_{u['id']}", clear_on_submit=True):
-                nueva = st.text_input("Nueva contraseña", type="password")
+                nueva = st.text_input("Nueva contraseña", type="password", autocomplete="new-password")
                 if st.form_submit_button("Cambiar contraseña") and len(nueva) >= 8:
                     q("usuarios").update({"password_hash": hash_pw(nueva)}).eq("id", u["id"]).execute()
                     st.success("Contraseña cambiada.")
