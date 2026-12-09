@@ -1311,7 +1311,15 @@ def chofer_falla(user):
 
 
 # ---------------------------------------------------------------- asistente con IA (Gemini)
-MODELOS_IA = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
+MODELOS_IA = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-flash-latest", "gemini-flash-lite-latest"]
+
+
+def _modelos():
+    try:
+        propio = st.secrets.get("GEMINI_MODEL")  # opcional: forzar un modelo desde Secrets
+    except Exception:
+        propio = None
+    return ([propio] if propio else []) + MODELOS_IA
 
 
 def _buscar_chofer(nombre: str):
@@ -1725,7 +1733,9 @@ def _clave_ia():
 @st.cache_resource(show_spinner=False)
 def _cliente_ia(clave: str):
     from google import genai
-    return genai.Client(api_key=clave)  # se crea una sola vez y se reutiliza
+    from google.genai import types
+    # se crea una sola vez; cada llamada se corta a los 20 s para no quedarse "pensando"
+    return genai.Client(api_key=clave, http_options=types.HttpOptions(timeout=20000))
 
 
 def _contexto_rapido(user) -> str:
@@ -1760,18 +1770,28 @@ def _responder(user, pregunta: str):
     respuesta = "Perdón, no pude responder. Intenta de nuevo en un momento."
     preferido = st.session_state.get("ia_combo")  # recuerda el modelo/config que funcionó
 
+    import time
+    limite = time.time() + 45  # tiempo máximo total para responder
+    errores = []
+
     def llamar():
-        combos = [(m, i) for m in MODELOS_IA for i in range(len(configs))]
+        combos = [(m, i) for m in _modelos() for i in range(len(configs))]
         if preferido in combos:
             combos.remove(preferido)
             combos.insert(0, preferido)
         for m, i in combos:
+            if time.time() > limite:
+                errores.append("se tardó demasiado")
+                return None
             try:
                 r = client.models.generate_content(model=m, contents=contents, config=configs[i])
                 st.session_state.ia_combo = (m, i)
                 return r
-            except Exception:
-                continue
+            except Exception as e:
+                txt = str(e)
+                errores.append(f"{m}: {txt[:160]}")
+                if "API_KEY" in txt.upper() or "PERMISSION" in txt.upper():
+                    return None  # llave mala: no tiene caso seguir intentando
         return None
 
     try:
@@ -1794,8 +1814,18 @@ def _responder(user, pregunta: str):
                     res = {"error": "No se pudo consultar."}
                 partes.append(types.Part.from_function_response(name=fc.name, response={"resultado": res}))
             contents.append(types.Content(role="user", parts=partes))
-    except Exception:
-        pass
+    except Exception as e:
+        errores.append(str(e)[:160])
+    if respuesta.startswith("Perdón") and errores:
+        ultimo = errores[-1].upper()
+        if "API_KEY" in ultimo or "PERMISSION" in ultimo:
+            respuesta = "⚠️ La llave de Gemini no es válida. Revisa GEMINI_API_KEY en los Secrets de Streamlit."
+        elif "429" in ultimo or "RESOURCE_EXHAUSTED" in ultimo or "QUOTA" in ultimo:
+            respuesta = "⏳ Se alcanzó el límite gratis de Gemini por ahora. Intenta en un minuto."
+        elif "TARDÓ" in ultimo or "TIMEOUT" in ultimo or "DEADLINE" in ultimo:
+            respuesta = "⌛ Google tardó demasiado en responder. Intenta de nuevo."
+        if user["rol"] == "admin":
+            respuesta += "\n\n_Detalle técnico: " + errores[-1].replace("_", " ").replace("*", " ") + "_"
     hist.append({"rol": "model", "texto": respuesta})
 
 
