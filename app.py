@@ -166,6 +166,9 @@ header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stDecor
 [data-testid="stMain"] .block-container { padding-top:1.2rem !important; padding-bottom:8rem !important; }
 /* asegura que siempre se pueda desplazar hasta abajo */
 [data-testid="stMain"], section.main { overflow-y:auto !important; }
+
+[data-testid="stChatMessage"] { border-radius:16px; animation:fadeUp .3s ease both; }
+@media (max-width:700px) { [data-testid="stChatInput"] { margin-bottom:64px; } }
 </style>
 """, unsafe_allow_html=True)
 
@@ -559,7 +562,8 @@ def admin_resumen():
     accesos([("💵", "Registrar pago", "💵 Pagos"),
              ("✅", f"Aprobar pagos ({len(pend)})", "💵 Pagos"),
              ("🔧", f"Fallas ({len(fallas)})", "🔧 Fallas"),
-             ("🗂️", "Documentos", "🗂️ Documentos")], "admin")
+             ("🗂️", "Documentos", "🗂️ Documentos"), ("🤖", "Asistente", "🤖 Asistente"),
+             ("🚐", "Camionetas", "🚐 Camionetas")], "admin")
 
     a, b, c, d = st.columns(4)
     a.metric("🚐 Camionetas", len(cams))
@@ -971,7 +975,8 @@ Cumpliste completa la Semana {n_ant}. ¡Sigue así! 💪</div></div>''', unsafe_
     st.metric("Debes" if saldo > 0 else "Saldo a favor esta semana", money(abs(saldo)))
     st.caption("Cada domingo se cierra la semana: el saldo a favor se reinicia y lo pendiente se acumula.")
     accesos([("💵", "Pagar", "📅 Mis pagos"), ("📄", "Mi póliza", "🗂️ Documentos"),
-             ("🔧", "Reportar falla", "🔧 Reportar falla"), ("🪪", "Mi licencia", "🗂️ Documentos")], "chofer")
+             ("🔧", "Reportar falla", "🔧 Reportar falla"), ("🪪", "Mi licencia", "🗂️ Documentos"),
+             ("🤖", "Pregúntale al asistente", "🤖 Asistente"), ("📅", "Mi calendario", "📅 Mis pagos")], "chofer")
     if cam:
         c = cam[0]
         with st.container(border=True):
@@ -1292,6 +1297,318 @@ def chofer_falla(user):
             st.success("Reporte enviado.")
 
 
+# ---------------------------------------------------------------- asistente con IA (Gemini)
+MODELOS_IA = ["gemini-3.8-flash", "gemini-3.5-flash-lite"]
+
+
+def _buscar_chofer(nombre: str):
+    """Devuelve (usuario, error). Busca sin importar acentos ni mayúsculas."""
+    n = norm_usuario(nombre or "")
+    if not n:
+        return None, "Falta el nombre del chofer."
+    cands = [u for u in usuarios("chofer") if n in norm_usuario(u["nombre"]) or n == norm_usuario(u["usuario"])]
+    if not cands:
+        return None, f"No encontré ningún chofer que se llame '{nombre}'."
+    if len(cands) > 1:
+        return None, "Hay varios choferes con ese nombre: " + ", ".join(u["nombre"] for u in cands) + ". ¿Cuál?"
+    return cands[0], None
+
+
+def _buscar_camioneta(nombre: str):
+    n = norm_usuario(nombre or "")
+    cands = [c for c in camionetas() if n and (n in norm_usuario(c["nombre"]) or n in norm_usuario(c.get("placas") or ""))]
+    if not cands:
+        return None, f"No encontré la camioneta '{nombre}'."
+    if len(cands) > 1:
+        return None, "Hay varias camionetas que coinciden: " + ", ".join(c["nombre"] for c in cands) + ". ¿Cuál?"
+    return cands[0], None
+
+
+def _estado_semana(chofer_id) -> dict:
+    n = semana_actual()
+    e = estado_semanas(chofer_id).get(inicio_semana(n).isoformat()) or {"cuota": 0, "pagado": 0, "pendiente": 0}
+    return {"semana": etiqueta_semana(n), "cuota_acumulada": e["cuota"], "pagado_confirmado": e["pagado"],
+            "pendiente_por_confirmar": e["pendiente"], "falta": max(0.0, e["cuota"] - e["pagado"]),
+            "saldo_total_que_debe": round(saldo_chofer(chofer_id), 2)}
+
+
+def _herramientas(rol: str) -> list:
+    return [{k: v for k, v in h.items() if not (k == "parameters" and not v["properties"])}
+            for h in _herramientas_base(rol)]
+
+
+def _herramientas_base(rol: str) -> list:
+    S = lambda **p: {"type": "OBJECT", "properties": p}
+    txt = lambda d: {"type": "STRING", "description": d}
+    num = lambda d: {"type": "NUMBER", "description": d}
+    comunes = [
+        {"name": "ir_a_seccion", "description": "Lleva al usuario a una sección de la app.",
+         "parameters": S(seccion=txt("Nombre de la sección, por ejemplo: pagos, documentos, fallas, resumen, camionetas"))},
+    ]
+    if rol == "chofer":
+        return comunes + [
+            {"name": "mi_informacion", "description": "Datos del chofer: su camioneta, cuota por día, días de descanso, "
+             "avisos de aceite/verificación, estado de la semana y qué documentos tiene cargados.", "parameters": S()},
+            {"name": "registrar_pago", "description": "Registra un pago en efectivo del chofer (queda por confirmar por el administrador).",
+             "parameters": S(monto=num("Cantidad en pesos"))},
+            {"name": "reportar_falla", "description": "Reporta una falla de la camioneta del chofer.",
+             "parameters": S(descripcion=txt("Qué le pasa a la camioneta"))},
+        ]
+    return comunes + [
+        {"name": "resumen_flotilla", "description": "Resumen de todas las camionetas: chofer, lo que debe cada uno, "
+         "avisos, pagos por aprobar y fallas abiertas.", "parameters": S()},
+        {"name": "estado_chofer", "description": "Cuánto lleva, pagó y debe un chofer esta semana.",
+         "parameters": S(chofer=txt("Nombre del chofer"))},
+        {"name": "pagos_por_aprobar", "description": "Lista los pagos que registraron los choferes y esperan aprobación.",
+         "parameters": S()},
+        {"name": "registrar_pago", "description": "Registra un pago en efectivo que entregó un chofer (queda aprobado).",
+         "parameters": S(chofer=txt("Nombre del chofer"), monto=num("Cantidad en pesos"))},
+        {"name": "aprobar_pagos", "description": "Aprueba los pagos pendientes de un chofer, o de todos si no se indica chofer.",
+         "parameters": S(chofer=txt("Nombre del chofer (opcional)"))},
+        {"name": "registrar_cambio_aceite", "description": "Marca que hoy se le hizo el cambio de aceite a una camioneta.",
+         "parameters": S(camioneta=txt("Nombre o placas de la camioneta"))},
+        {"name": "reportar_falla", "description": "Registra una falla de una camioneta.",
+         "parameters": S(camioneta=txt("Nombre o placas"), descripcion=txt("Qué le pasa"))},
+    ]
+
+
+ACCIONES_CON_CONFIRMACION = {"registrar_pago", "aprobar_pagos", "registrar_cambio_aceite", "reportar_falla"}
+
+
+def _ejecutar_lectura(user, nombre, args) -> dict:
+    if nombre == "ir_a_seccion":
+        destino = norm_usuario(args.get("seccion", ""))
+        for op in st.session_state.get("opciones_menu", []):
+            if destino and destino in norm_usuario(op):
+                st.session_state.ir_a_pendiente = op
+                return {"ok": True, "mensaje": f"Abriendo {op}"}
+        return {"ok": False, "error": "No existe esa sección."}
+    if nombre == "mi_informacion":
+        cam = rows(q("camionetas").select("*").eq("chofer_id", user["id"]).execute())
+        lic = rows(q("usuarios").select("licencia_path").eq("id", user["id"]).execute())
+        info = {"nombre": user["nombre"], "estado_semana": _estado_semana(user["id"]),
+                "licencia_cargada": bool(lic and lic[0].get("licencia_path"))}
+        if cam:
+            c = cam[0]
+            info.update({"camioneta": c["nombre"], "placas": c.get("placas"), "cuota_por_dia": c.get("cuota_diaria"),
+                         "dias_descanso": [DIAS[d] for d in sorted(descansos_de(c["id"]))],
+                         "avisos": alertas_camioneta(c), "poliza_cargada": bool(c.get("poliza_path")),
+                         "tarjeta_circulacion_cargada": bool(c.get("tarjeta_path"))})
+        else:
+            info["camioneta"] = None
+        return info
+    if nombre == "resumen_flotilla":
+        chof = {u["id"]: u["nombre"] for u in usuarios("chofer")}
+        return {"semana": etiqueta_semana(semana_actual()),
+                "camionetas": [{"camioneta": c["nombre"], "placas": c.get("placas"),
+                                "chofer": chof.get(c.get("chofer_id")), "cuota_por_dia": c.get("cuota_diaria"),
+                                "debe": round(saldo_chofer(c["chofer_id"]), 2) if c.get("chofer_id") else None,
+                                "avisos": alertas_camioneta(c)} for c in camionetas()],
+                "pagos_por_aprobar": len(rows(q("pagos").select("id").eq("estado", "pendiente").execute())),
+                "fallas_abiertas": [f["descripcion"] for f in rows(q("fallas").select("descripcion").eq("estado", "abierta").execute())]}
+    if nombre == "estado_chofer":
+        u, err = _buscar_chofer(args.get("chofer"))
+        return {"error": err} if err else {"chofer": u["nombre"], **_estado_semana(u["id"])}
+    if nombre == "pagos_por_aprobar":
+        chof = {u["id"]: u["nombre"] for u in usuarios("chofer")}
+        return {"pagos": [{"chofer": chof.get(p["chofer_id"]), "monto": p["monto"], "fecha": p["fecha"]}
+                          for p in rows(q("pagos").select("*").eq("estado", "pendiente").execute())]}
+    return {"error": "Acción no disponible."}
+
+
+def _preparar_accion(user, nombre, args) -> dict:
+    """Valida y deja la acción esperando que el usuario toque Confirmar."""
+    es_admin = user["rol"] == "admin"
+    acc = {"nombre": nombre}
+    if nombre == "registrar_pago":
+        monto = float(args.get("monto") or 0)
+        if monto <= 0:
+            return {"error": "Falta la cantidad del pago."}
+        if es_admin:
+            u, err = _buscar_chofer(args.get("chofer"))
+            if err:
+                return {"error": err}
+            acc.update(chofer_id=u["id"], monto=monto, texto=f"Registrar pago de {money(monto)} de {u['nombre']} (aprobado)")
+        else:
+            acc.update(chofer_id=user["id"], monto=monto, texto=f"Registrar tu pago de {money(monto)} de hoy")
+    elif nombre == "aprobar_pagos":
+        if not es_admin:
+            return {"error": "Solo el administrador puede aprobar pagos."}
+        cid, quien = None, "todos los choferes"
+        if args.get("chofer"):
+            u, err = _buscar_chofer(args["chofer"])
+            if err:
+                return {"error": err}
+            cid, quien = u["id"], u["nombre"]
+        qq = q("pagos").select("id,monto").eq("estado", "pendiente")
+        if cid:
+            qq = qq.eq("chofer_id", cid)
+        pend = rows(qq.execute())
+        if not pend:
+            return {"error": "No hay pagos pendientes."}
+        acc.update(ids=[p["id"] for p in pend],
+                   texto=f"Aprobar {len(pend)} pago(s) de {quien} por {money(sum(float(p['monto']) for p in pend))}")
+    elif nombre == "registrar_cambio_aceite":
+        if not es_admin:
+            return {"error": "Solo el administrador puede hacer esto."}
+        c, err = _buscar_camioneta(args.get("camioneta"))
+        if err:
+            return {"error": err}
+        acc.update(cam_id=c["id"], texto=f"Registrar cambio de aceite de hoy a {c['nombre']}")
+    elif nombre == "reportar_falla":
+        desc = (args.get("descripcion") or "").strip()
+        if not desc:
+            return {"error": "Falta describir la falla."}
+        if es_admin:
+            c, err = _buscar_camioneta(args.get("camioneta"))
+            if err:
+                return {"error": err}
+            cam_id, chofer_id, nom = c["id"], c.get("chofer_id"), c["nombre"]
+        else:
+            cam = rows(q("camionetas").select("id,nombre").eq("chofer_id", user["id"]).execute())
+            if not cam:
+                return {"error": "No tienes camioneta asignada."}
+            cam_id, chofer_id, nom = cam[0]["id"], user["id"], cam[0]["nombre"]
+        acc.update(cam_id=cam_id, chofer_id=chofer_id, descripcion=desc, texto=f"Reportar falla de {nom}: {desc}")
+    st.session_state.accion_ia = acc
+    return {"ok": True, "estado": "Esperando que el usuario toque Confirmar en pantalla.", "accion": acc["texto"]}
+
+
+def _confirmar_accion(user, acc):
+    hoy = ahora().date()
+    if acc["nombre"] == "registrar_pago":
+        cam = next((c for c in camionetas() if c.get("chofer_id") == acc["chofer_id"]), None)
+        q("pagos").insert({"chofer_id": acc["chofer_id"], "camioneta_id": cam["id"] if cam else None,
+                           "monto": acc["monto"], "fecha": hoy.isoformat(),
+                           "semana": inicio_semana(semana_num(hoy)).isoformat(),
+                           **({"estado": "aprobado"} if user["rol"] == "admin" else {})}).execute()
+    elif acc["nombre"] == "aprobar_pagos":
+        for pid in acc["ids"]:
+            q("pagos").update({"estado": "aprobado"}).eq("id", pid).execute()
+    elif acc["nombre"] == "registrar_cambio_aceite":
+        q("camionetas").update({"fecha_ultimo_aceite": hoy.isoformat()}).eq("id", acc["cam_id"]).execute()
+    elif acc["nombre"] == "reportar_falla":
+        q("fallas").insert({"camioneta_id": acc["cam_id"], "chofer_id": acc.get("chofer_id"),
+                            "descripcion": acc["descripcion"]}).execute()
+
+
+def _instrucciones(user) -> str:
+    base = (f"Eres el asistente de la app 'Camionetas', que controla una flotilla de camionetas en México. "
+            f"Hablas en español mexicano, claro, breve y amable. Hoy es {ahora():%d/%m/%Y %H:%M}. "
+            f"Hablas con {user['nombre']} ({'administrador' if user['rol'] == 'admin' else 'chofer'}). "
+            "Usa las herramientas para consultar datos reales; nunca inventes cifras. Montos en pesos con formato $1,234.00. "
+            "Para registrar, aprobar o reportar algo, usa la herramienta: la app le pedirá al usuario tocar 'Confirmar'; "
+            "dile que lo confirme en pantalla. Si falta un dato (monto, chofer), pregúntalo. "
+            "Cada camioneta paga una cuota por día trabajado; los días de descanso no se cobran. "
+            "La semana va de lunes a domingo y la Semana 1 empezó el 1 de enero de 2027. "
+            "Cada domingo se cierra la semana: el saldo a favor se reinicia y lo pendiente se acumula. ")
+    if user["rol"] == "chofer":
+        base += ("Solo puedes ver y hacer cosas del propio chofer. Si pregunta por otros choferes, dile amablemente que no "
+                 "tienes esa información. Para dudas de un accidente, recomiéndale abrir su póliza en Documentos y "
+                 "llamar a la aseguradora.")
+    return base
+
+
+def pagina_asistente(user=None):
+    user = user or st.session_state.user
+    st.header("🤖 Asistente")
+    clave = st.secrets.get("GEMINI_API_KEY") if hasattr(st, "secrets") else None
+    if not clave:
+        st.warning("El asistente aún no está activado.")
+        if user["rol"] == "admin":
+            st.caption("Agrega GEMINI_API_KEY en los Secrets de Streamlit para activarlo.")
+        return
+    from google import genai
+    from google.genai import types
+
+    hist = st.session_state.setdefault("chat_ia", [])
+    if not hist:
+        ejemplos = ("“¿Quién me debe esta semana?”, “Mauricio me dio 700”, “Aprueba los pagos pendientes”"
+                    if user["rol"] == "admin" else "“¿Cuánto debo?”, “Registra que pagué 500”, “La camioneta hace un ruido raro”")
+        st.caption(f"Pregúntame o pídeme algo. Por ejemplo: {ejemplos}")
+    for m in hist:
+        with st.chat_message("user" if m["rol"] == "user" else "assistant", avatar="👤" if m["rol"] == "user" else "🤖"):
+            st.markdown(m["texto"])
+
+    # acción esperando confirmación
+    acc = st.session_state.get("accion_ia")
+    if acc:
+        with st.container(border=True):
+            st.markdown(f"**¿Confirmas?** {acc['texto']}")
+            c1, c2 = st.columns(2)
+            if c1.button("✅ Confirmar", type="primary", use_container_width=True, key="ia_ok"):
+                try:
+                    _confirmar_accion(user, acc)
+                    hist.append({"rol": "model", "texto": f"✅ Listo: {acc['texto']}."})
+                    st.toast("✅ Hecho")
+                except Exception:
+                    hist.append({"rol": "model", "texto": "❌ No se pudo guardar. Intenta de nuevo."})
+                st.session_state.accion_ia = None
+                st.rerun()
+            if c2.button("❌ Cancelar", use_container_width=True, key="ia_no"):
+                hist.append({"rol": "model", "texto": "Cancelado, no hice ningún cambio."})
+                st.session_state.accion_ia = None
+                st.rerun()
+
+    pregunta = st.chat_input("Escribe aquí...")
+    if hist and st.button("🧹 Nueva conversación", key="ia_reset"):
+        st.session_state.chat_ia = []
+        st.session_state.accion_ia = None
+        st.rerun()
+    if not pregunta:
+        return
+    hist.append({"rol": "user", "texto": pregunta})
+    with st.chat_message("user", avatar="👤"):
+        st.markdown(pregunta)
+
+    client = genai.Client(api_key=clave)
+    config = types.GenerateContentConfig(
+        system_instruction=_instrucciones(user),
+        tools=[types.Tool(function_declarations=_herramientas(user["rol"]))],
+        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+        temperature=0.3)
+    contents = [types.Content(role="user" if m["rol"] == "user" else "model",
+                              parts=[types.Part.from_text(text=m["texto"])]) for m in hist[-20:]]
+    respuesta = "Perdón, no pude responder. Intenta de nuevo en un momento."
+    with st.chat_message("assistant", avatar="🤖"):
+        with st.spinner("Pensando..."):
+            try:
+                for _ in range(5):  # varias vueltas por si usa herramientas
+                    resp = None
+                    for modelo in MODELOS_IA:
+                        try:
+                            resp = client.models.generate_content(model=modelo, contents=contents, config=config)
+                            break
+                        except Exception:
+                            continue
+                    if resp is None:
+                        break
+                    llamadas = resp.function_calls or []
+                    if not llamadas:
+                        respuesta = resp.text or respuesta
+                        break
+                    contents.append(resp.candidates[0].content)
+                    partes = []
+                    for fc in llamadas:
+                        args = dict(fc.args or {})
+                        try:
+                            res = (_preparar_accion(user, fc.name, args) if fc.name in ACCIONES_CON_CONFIRMACION
+                                   else _ejecutar_lectura(user, fc.name, args))
+                        except Exception:
+                            res = {"error": "No se pudo consultar."}
+                        partes.append(types.Part.from_function_response(name=fc.name, response={"resultado": res}))
+                    contents.append(types.Content(role="user", parts=partes))
+            except Exception:
+                pass
+        st.markdown(respuesta)
+    hist.append({"rol": "model", "texto": respuesta})
+    destino = st.session_state.pop("ir_a_pendiente", None)
+    if destino:
+        ir(destino)
+    if st.session_state.get("accion_ia"):
+        st.rerun()
+
+
 # ---------------------------------------------------------------- main
 def main():
     if not rows(q("usuarios").select("id").limit(1).execute()):
@@ -1329,10 +1646,11 @@ def main():
         paginas = {"📊 Resumen": admin_resumen, "🚐 Camionetas": admin_camionetas,
                    "💵 Pagos": admin_pagos, "🗓️ Cuotas": admin_cuotas,
                    "🗂️ Documentos": admin_documentos, "😴 Descansos": admin_descansos,
-                   "🔧 Fallas": admin_fallas, "👥 Usuarios": admin_usuarios}
+                   "🔧 Fallas": admin_fallas, "👥 Usuarios": admin_usuarios, "🤖 Asistente": pagina_asistente}
     else:
         paginas = {"🚐 Mi camioneta": chofer_inicio, "📅 Mis pagos": chofer_pago,
-                   "🗂️ Documentos": chofer_documentos, "🔧 Reportar falla": chofer_falla}
+                   "🗂️ Documentos": chofer_documentos, "🔧 Reportar falla": chofer_falla,
+                   "🤖 Asistente": pagina_asistente}
 
     with st.sidebar:
         reloj()
@@ -1352,6 +1670,7 @@ def main():
 
     # menú en botones arriba: cómodo para el dedo en el celular
     opciones = list(paginas)
+    st.session_state.opciones_menu = opciones
     destino = st.session_state.pop("ir_a", None)
     if destino in opciones:
         st.session_state.pagina = destino
