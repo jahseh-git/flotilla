@@ -170,6 +170,9 @@ header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stDecor
 [data-testid="stChatMessage"] { border-radius:16px; animation:fadeUp .3s ease both; }
 @media (max-width:700px) { [data-testid="stChatInput"] { margin-bottom:64px; } }
 
+/* listón de la fecha especial */
+.fiesta-msg { color:#fff; font-weight:800; text-align:center; border-radius:14px; padding:8px 12px; margin:6px 0 10px;
+  text-shadow:0 1px 4px rgba(0,0,0,.6); animation:fadeUp .6s ease both; }
 /* ---------- burbuja del asistente ---------- */
 .st-key-burbuja { position:fixed !important; right:22px; bottom:84px; z-index:1002; width:auto !important; }
 .st-key-burbuja [data-testid="stPopover"] > div > button, .st-key-burbuja button[data-testid="stPopoverButton"],
@@ -2072,51 +2075,87 @@ def fiesta_de_hoy(d: date):
 
 
 def decoraciones():
-    """Adornos según la fecha (hora de México). Para probar: agrega ?fiesta=independencia al link."""
-    import random
+    """Adornos según la fecha (hora de México). Para probar: agrega ?fiesta=independencia al link.
+    Se dibujan directo en la página (no dentro de una sección) para que queden fijos arriba y caigan por toda la pantalla."""
+    import json
     try:
         clave = st.query_params.get("fiesta") or fiesta_de_hoy(ahora().date())
     except Exception:
         clave = fiesta_de_hoy(ahora().date())
     f = FIESTAS.get(clave)
-    if not f:
-        return
-    rnd = random.Random(clave)  # siempre igual en la misma fiesta (no "brinca" al recargar)
-    cols = f["colores"]
-    # papel picado arriba
-    papel = ""
-    if f["papel"]:
-        banderas = "".join(f'<span style="background:{cols[i % len(cols)]}"></span>' for i in range(40))
-        papel = f'<div class="papel-picado">{banderas}</div>'
-    # cosas que caen
-    caen = ""
-    if f["caen"]:
-        items = []
-        for i in range(14):
-            simbolo = f["caen"][i % len(f["caen"])]
-            items.append(f'<span style="left:{rnd.randint(0, 98)}%;animation-duration:{rnd.uniform(9, 18):.1f}s;'
-                         f'animation-delay:{rnd.uniform(0, 12):.1f}s;font-size:{rnd.uniform(.9, 1.6):.2f}rem">{simbolo}</span>')
-        caen = f'<div class="cae">{"".join(items)}</div>'
-    franja = "linear-gradient(90deg," + ",".join(cols) + ")"
-    st.markdown(f"""
-<style>
-.cae {{ position:fixed; inset:0; pointer-events:none; z-index:999; overflow:hidden; }}
-.cae span {{ position:absolute; top:-40px; opacity:.85; animation:caer linear infinite; }}
-@keyframes caer {{ 0% {{ transform:translateY(-40px) rotate(0deg); }} 100% {{ transform:translateY(110vh) rotate(360deg); }} }}
-.papel-picado {{ position:fixed; top:0; left:0; right:0; height:26px; display:flex; z-index:998; pointer-events:none;
-  filter:drop-shadow(0 3px 4px rgba(0,0,0,.3)); }}
-.papel-picado span {{ flex:1; clip-path:polygon(0 0,100% 0,100% 70%,80% 100%,60% 72%,40% 100%,20% 72%,0 100%);
-  margin:0 1px; opacity:.92; animation:ondear 3s ease-in-out infinite; transform-origin:top; }}
-.papel-picado span:nth-child(odd) {{ animation-delay:.4s; }}
-@keyframes ondear {{ 0%,100% {{ transform:rotate(-2deg); }} 50% {{ transform:rotate(2deg); }} }}
-.fiesta-msg {{ background:{franja}; color:#fff; font-weight:800; text-align:center; border-radius:14px;
-  padding:8px 12px; margin:6px 0 10px; text-shadow:0 1px 4px rgba(0,0,0,.55); animation:fadeUp .6s ease both; }}
-@media (max-width:700px) {{ .cae span:nth-child(n+8) {{ display:none; }} }}
-@media (prefers-reduced-motion: reduce) {{ .cae {{ display:none; }} .papel-picado span {{ animation:none; }} }}
-</style>
-{papel}{caen}
-<div class="fiesta-msg">{f["msg"]}</div>
-""", unsafe_allow_html=True)
+    if f:
+        franja = "linear-gradient(90deg," + ",".join(f["colores"]) + ")"
+        st.markdown(f'<div class="fiesta-msg" style="background:{franja}">{f["msg"]}</div>', unsafe_allow_html=True)
+    luces = clave in ("navidad", "anonuevo", "reyes", "guadalupe")
+    cfg = json.dumps({"activo": bool(f), "luces": luces, "papel": bool(f and f["papel"]),
+                      "colores": f["colores"] if f else [], "caen": f["caen"] if f else [],
+                      "nieve": clave == "navidad"})
+    components.html("""
+<script>
+(function(){
+const C=""" + cfg + """;
+const P=window.parent, D=P.document;
+const viejo=D.getElementById('deco-fiesta'); if(viejo) viejo.remove();
+if(P.__decoAnim) P.cancelAnimationFrame(P.__decoAnim);
+if(!C.activo) return;
+const raiz=D.createElement('div'); raiz.id='deco-fiesta';
+const css=D.createElement('style');
+css.textContent=`
+#deco-fiesta{position:fixed;inset:0;pointer-events:none;z-index:999990}
+#deco-fiesta .luces{position:absolute;top:0;left:0;right:0;height:46px}
+#deco-fiesta .luces svg{position:absolute;top:0;left:0;width:100%;height:46px}
+#deco-fiesta .foco{position:absolute;width:12px;height:18px;border-radius:50% 50% 50% 50%/60% 60% 40% 40%;
+  transform:translateX(-50%);animation:prende 1.6s ease-in-out infinite}
+#deco-fiesta .foco::before{content:"";position:absolute;top:-5px;left:3px;width:6px;height:6px;background:#3a3a3a;border-radius:2px}
+@keyframes prende{0%,100%{opacity:1;filter:brightness(1.25);box-shadow:0 0 10px 4px var(--c),0 0 22px 8px var(--c)}
+ 50%{opacity:.35;filter:brightness(.6);box-shadow:none}}
+#deco-fiesta .papel{position:absolute;top:0;left:0;right:0;height:30px;display:flex;filter:drop-shadow(0 3px 4px rgba(0,0,0,.35))}
+#deco-fiesta .papel span{flex:1;margin:0 1px;clip-path:polygon(0 0,100% 0,100% 70%,80% 100%,60% 72%,40% 100%,20% 72%,0 100%);
+  transform-origin:top;animation:ondea 3s ease-in-out infinite}
+#deco-fiesta .papel span:nth-child(odd){animation-delay:.5s}
+@keyframes ondea{0%,100%{transform:rotate(-3deg)}50%{transform:rotate(3deg)}}
+#deco-fiesta canvas{position:absolute;top:0;left:0;width:100%;height:130px;
+  -webkit-mask-image:linear-gradient(#000 55%,transparent);mask-image:linear-gradient(#000 55%,transparent)}
+#deco-fiesta{bottom:auto !important;height:130px}
+@media (prefers-reduced-motion: reduce){#deco-fiesta canvas{display:none}#deco-fiesta .foco,#deco-fiesta .papel span{animation:none}}
+[data-testid="stMain"] .block-container{padding-top:3rem !important}`;
+raiz.appendChild(css);
+const W=P.innerWidth, movil=W<700;
+
+if(C.luces){ // series navideñas que prenden y apagan
+  const l=D.createElement('div'); l.className='luces';
+  const n=Math.max(10,Math.round(W/46)); let path='M0 6';
+  for(let i=0;i<n;i++){const x0=i*W/n,x1=(i+1)*W/n; path+=` Q ${(x0+x1)/2} 30 ${x1} 6`;}
+  l.innerHTML=`<svg viewBox="0 0 ${W} 46" preserveAspectRatio="none"><path d="${path}" stroke="#1d3b1d" stroke-width="2.2" fill="none"/></svg>`;
+  const cols=['#ff3b3b','#ffd23f','#3bd16f','#3ba7ff','#ff6ef2','#ff8c1a'];
+  for(let i=0;i<n;i++){const f=D.createElement('div');f.className='foco';
+    const c=cols[i%cols.length];f.style.background=c;f.style.setProperty('--c',c);
+    f.style.left=((i+.5)*100/n)+'%';f.style.top='22px';f.style.animationDelay=((i%3)*.53)+'s';l.appendChild(f);}
+  raiz.appendChild(l);
+} else if(C.papel){ // papel picado
+  const p=D.createElement('div');p.className='papel';
+  for(let i=0;i<(movil?18:40);i++){const s=D.createElement('span');s.style.background=C.colores[i%C.colores.length];p.appendChild(s);}
+  raiz.appendChild(p);
+}
+
+if(C.nieve||C.caen.length){ // nieve o cosas cayendo
+  const cv=D.createElement('canvas');raiz.appendChild(cv);
+  const ctx=cv.getContext('2d');
+  function tam(){cv.width=P.innerWidth;cv.height=130}tam();P.addEventListener('resize',tam);
+  const N=C.nieve?(movil?25:60):(movil?6:14);
+  const p=[...Array(N)].map(()=>({x:Math.random()*cv.width,y:Math.random()*cv.height,r:C.nieve?1+Math.random()*2.5:12+Math.random()*8,
+    v:C.nieve?.25+Math.random()*.6:.3+Math.random()*.6,o:Math.random()*6.28,e:C.caen[Math.floor(Math.random()*C.caen.length)]}));
+  function cuadro(){ctx.clearRect(0,0,cv.width,cv.height);
+    for(const q of p){q.y+=q.v;q.o+=.01;q.x+=Math.sin(q.o)*.6;
+      if(q.y>cv.height+20){q.y=-20;q.x=Math.random()*cv.width}
+      if(C.nieve){ctx.beginPath();ctx.fillStyle='rgba(255,255,255,.85)';ctx.arc(q.x,q.y,q.r,0,6.28);ctx.fill()}
+      else{ctx.font=q.r+'px serif';ctx.globalAlpha=.85;ctx.fillText(q.e,q.x,q.y);ctx.globalAlpha=1}}
+    P.__decoAnim=P.requestAnimationFrame(cuadro);}
+  cuadro();
+}
+D.body.appendChild(raiz);
+})();
+</script>""", height=0)
 
 
 # ---------------------------------------------------------------- main
