@@ -98,7 +98,7 @@ h1, h2, h1 span, h2 span, [data-testid="stHeading"] h1, [data-testid="stHeading"
   content:""; position:absolute; top:0; left:-60%; width:40%; height:100%;
   background:linear-gradient(120deg,transparent,rgba(255,255,255,.45),transparent); animation:shine 2.8s infinite; }
 .tcard:hover, .feat:hover { box-shadow:0 14px 30px rgba(255,122,26,.25); }
-[data-testid="stMain"] .block-container { animation:fadeUp .45s ease both; }
+@keyframes soloFade { from { opacity:0 } to { opacity:1 } }
 @media (prefers-reduced-motion: reduce) { * { animation:none !important; } }
 @media (max-width:700px) {  /* en celular: solo animaciones de entrada, sin efectos continuos */
   .hero, .feat-ico, .stButton > button::after, .stFormSubmitButton > button::after, .hero::after {
@@ -152,9 +152,8 @@ h1, h2, h1 span, h2 span, [data-testid="stHeading"] h1, [data-testid="stHeading"
 .stMarkdown h1 a, .stMarkdown h2 a, .stMarkdown h3 a, .stMarkdown h4 a, a.anchor-link { display:none !important; }
 
 /* ---------- transición entre secciones ---------- */
-@keyframes pageIn { from { opacity:0; transform:translateX(28px) scale(.985); filter:blur(3px); }
-                    to { opacity:1; transform:none; filter:none; } }
-[class*="st-key-pg-"] { animation:pageIn .45s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes pageIn { from { opacity:0; translate:24px 0; } to { opacity:1; translate:0 0; } }
+[class*="st-key-pg-"] { animation:pageIn .4s cubic-bezier(.2,.8,.2,1); }
 /* lo de la sección anterior se desvanece en vez de mezclarse con la nueva */
 [data-stale="true"], .stale-element { opacity:0 !important; transition:opacity .15s ease .25s !important; }
 .st-key-nav [data-stale="true"], .st-key-top [data-stale="true"], [data-testid="stSidebar"] [data-stale="true"],
@@ -164,7 +163,9 @@ h1, h2, h1 span, h2 span, [data-testid="stHeading"] h1, [data-testid="stHeading"
 /* oculta la barra de Streamlit (Share, estrella, lápiz, GitHub, menú) */
 header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stDecoration"],
 [data-testid="stStatusWidget"], #MainMenu, footer { display:none !important; }
-[data-testid="stMain"] .block-container { padding-top:1.2rem !important; }
+[data-testid="stMain"] .block-container { padding-top:1.2rem !important; padding-bottom:8rem !important; }
+/* asegura que siempre se pueda desplazar hasta abajo */
+[data-testid="stMain"], section.main { overflow-y:auto !important; }
 </style>
 """, unsafe_allow_html=True)
 
