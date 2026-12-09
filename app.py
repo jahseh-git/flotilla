@@ -347,18 +347,46 @@ def camionetas():
 
 
 def _saldos() -> dict:
+    """Saldo por chofer con cierre semanal (domingo):
+    - lo que quedó debiendo en semanas pasadas se acumula,
+    - el saldo a favor NO pasa a la siguiente semana (se reinicia cada lunes)."""
     def calc():
+        sem_actual = inicio_semana(semana_actual()).isoformat()
+        por = {}  # chofer -> semana -> [cuota, pagado]
+        for c in rows(q("cargos").select("chofer_id,semana,monto").execute()):
+            por.setdefault(c["chofer_id"], {}).setdefault(c["semana"], [0.0, 0.0])[0] += float(c["monto"])
+        for p in rows(q("pagos").select("chofer_id,semana,fecha,monto").eq("estado", "aprobado").execute()):
+            k = p.get("semana") or inicio_semana(semana_num(date.fromisoformat(p["fecha"]))).isoformat()
+            por.setdefault(p["chofer_id"], {}).setdefault(k, [0.0, 0.0])[1] += float(p["monto"])
         out = {}
-        for c in rows(q("cargos").select("chofer_id,monto").execute()):
-            out[c["chofer_id"]] = out.get(c["chofer_id"], 0) + float(c["monto"])
-        for p in rows(q("pagos").select("chofer_id,monto").eq("estado", "aprobado").execute()):
-            out[p["chofer_id"]] = out.get(p["chofer_id"], 0) - float(p["monto"])
+        for chofer, semanas in por.items():
+            total = 0.0
+            for k, (cuota, pagado) in semanas.items():
+                if k < sem_actual:
+                    total += max(0.0, cuota - pagado)       # deuda pasada sí cuenta
+                elif k == sem_actual:
+                    total += cuota - pagado                  # semana en curso (puede quedar a favor)
+            out[chofer] = total
         return out
     return _cache("saldos", calc)
 
 
 def saldo_chofer(chofer_id) -> float:
     return _saldos().get(chofer_id, 0.0)
+
+
+def semana_cumplida(chofer_id, n: int) -> bool:
+    """True si la semana n tuvo cuota y quedó pagada completa a más tardar el domingo."""
+    lunes = inicio_semana(n)
+    domingo = (lunes + timedelta(days=6)).isoformat()
+    cuota = sum(float(c["monto"]) for c in rows(q("cargos").select("monto")
+                .eq("chofer_id", chofer_id).eq("semana", lunes.isoformat()).execute()))
+    if cuota <= 0:
+        return False
+    pagado = sum(float(p["monto"]) for p in rows(q("pagos").select("monto,fecha")
+                 .eq("chofer_id", chofer_id).eq("semana", lunes.isoformat()).eq("estado", "aprobado").execute())
+                 if p["fecha"] <= domingo)
+    return pagado >= cuota
 
 
 def alertas_camioneta(c) -> list:
@@ -718,17 +746,75 @@ def admin_pagos():
     if ok:
         st.markdown(f'<div class="pago-ok"><div class="chk">✅</div><div><b>¡Pago guardado!</b>{esc(ok)}</div></div>',
                     unsafe_allow_html=True)
-    with st.expander("➕ Registrar pago", expanded=True):
-        choferes = {u["nombre"]: u["id"] for u in usuarios("chofer")}
-        if choferes:
+    # ---- cobro rápido: una tarjeta por chofer con lo que debe esta semana
+    n = semana_actual()
+    lunes = inicio_semana(n).isoformat()
+    cuota_sem, pagado_sem = {}, {}
+    for c in rows(q("cargos").select("chofer_id,monto").eq("semana", lunes).execute()):
+        cuota_sem[c["chofer_id"]] = cuota_sem.get(c["chofer_id"], 0) + float(c["monto"])
+    for p in rows(q("pagos").select("chofer_id,monto").eq("semana", lunes).eq("estado", "aprobado").execute()):
+        pagado_sem[p["chofer_id"]] = pagado_sem.get(p["chofer_id"], 0) + float(p["monto"])
+    cam_de = {c["chofer_id"]: c for c in camionetas() if c.get("chofer_id")}
+    choferes = [u for u in usuarios("chofer") if u["activo"]]
+
+    st.subheader(f"💵 Cobrar · {etiqueta_semana(n)}")
+    buscar = st.text_input("🔎 Buscar chofer", placeholder="Escribe el nombre...", label_visibility="collapsed")
+    if buscar:
+        b_ = norm_usuario(buscar)
+        choferes = [u for u in choferes if b_ in norm_usuario(u["nombre"])]
+    if not choferes:
+        st.info("No hay choferes que coincidan.")
+    cols = st.columns(2)
+    for i, u in enumerate(choferes):
+        cid = u["id"]
+        cuota, pag = cuota_sem.get(cid, 0.0), pagado_sem.get(cid, 0.0)
+        falta = max(0.0, cuota - pag)
+        cam = cam_de.get(cid)
+        if cuota > 0 and falta == 0:
+            pill = '<span class="pill ok">✅ Pagado</span>'
+        elif pag > 0:
+            pill = '<span class="pill warn">🟡 Parcial</span>'
+        elif cuota > 0:
+            pill = '<span class="pill bad">⏳ Debe</span>'
+        else:
+            pill = '<span class="pill">Sin cuota aún</span>'
+        with cols[i % 2]:
+            with st.container(border=True):
+                st.markdown(f'''<div class="tc-head"><div class="tc-name">👤 {esc(u["nombre"])}</div>{pill}</div>
+<div class="tc-row"><span>🚐 {esc(cam["nombre"]) if cam else "Sin camioneta"}</span>
+<span>Cuota {money(cuota)} · Pagó {money(pag)}</span></div>
+<div class="tc-row"><span>Le falta esta semana</span><b>{money(falta)}</b></div>''', unsafe_allow_html=True)
+                if falta > 0:
+                    if st.button(f"✅ Cobrar {money(falta)}", key=f"cobrar_{cid}", type="primary",
+                                 use_container_width=True):
+                        q("pagos").insert({"chofer_id": cid, "camioneta_id": cam["id"] if cam else None,
+                                           "monto": falta, "fecha": ahora().date().isoformat(),
+                                           "semana": lunes, "estado": "aprobado"}).execute()
+                        st.session_state.pago_admin_ok = f"{money(falta)} de {u['nombre']} · Semana {n}"
+                        st.rerun()
+                c1, c2 = st.columns([3, 2], vertical_alignment="bottom")
+                otro = c1.number_input("Otra cantidad", min_value=0.0, step=100.0, key=f"otro_{cid}")
+                if c2.button("Registrar", key=f"reg_otro_{cid}", use_container_width=True):
+                    if otro <= 0:
+                        st.error("Pon la cantidad.")
+                    else:
+                        q("pagos").insert({"chofer_id": cid, "camioneta_id": cam["id"] if cam else None,
+                                           "monto": otro, "fecha": ahora().date().isoformat(),
+                                           "semana": lunes, "estado": "aprobado"}).execute()
+                        st.session_state.pago_admin_ok = f"{money(otro)} de {u['nombre']} · Semana {n}"
+                        st.rerun()
+
+    with st.expander("📅 Registrar un pago de otra semana"):
+        choferes_d = {u["nombre"]: u["id"] for u in usuarios("chofer")}
+        if choferes_d:
             with st.form("pago_admin", clear_on_submit=True):
-                quien = st.selectbox("Chofer", list(choferes))
+                quien = st.selectbox("Chofer", list(choferes_d))
                 n = selector_semana("Semana que paga", key="sem_pago_admin")
                 monto = st.number_input("Monto", min_value=0.0, step=100.0)
                 nota = st.text_input("Nota")
                 if st.form_submit_button("✅ Guardar pago", type="primary", use_container_width=True) and monto > 0:
-                    cam = next((c["id"] for c in camionetas() if c.get("chofer_id") == choferes[quien]), None)
-                    q("pagos").insert({"chofer_id": choferes[quien], "camioneta_id": cam, "monto": monto,
+                    cam = next((c["id"] for c in camionetas() if c.get("chofer_id") == choferes_d[quien]), None)
+                    q("pagos").insert({"chofer_id": choferes_d[quien], "camioneta_id": cam, "monto": monto,
                                        "semana": inicio_semana(n).isoformat(),
                                        "nota": nota, "estado": "aprobado"}).execute()
                     st.session_state.pago_admin_ok = f"{money(monto)} de {quien} · Semana {n}"
@@ -827,7 +913,15 @@ def chofer_inicio(user):
     st.caption(etiqueta_semana(semana_actual()))
     cam = rows(q("camionetas").select("*").eq("chofer_id", user["id"]).execute())
     saldo = saldo_chofer(user["id"])
-    st.metric("Debes" if saldo > 0 else "Saldo a favor", money(abs(saldo)))
+    n_ant = semana_actual() - 1
+    if n_ant >= 1 and semana_cumplida(user["id"], n_ant):
+        st.markdown(f'''<div class="pago-ok"><div class="chk">🎉</div><div><b>¡Felicidades! Pagaste a tiempo</b>
+Cumpliste completa la Semana {n_ant}. ¡Sigue así! 💪</div></div>''', unsafe_allow_html=True)
+        if not st.session_state.get("festejo_visto"):
+            st.balloons()
+            st.session_state.festejo_visto = True
+    st.metric("Debes" if saldo > 0 else "Saldo a favor esta semana", money(abs(saldo)))
+    st.caption("Cada domingo se cierra la semana: el saldo a favor se reinicia y lo pendiente se acumula.")
     accesos([("💵", "Pagar", "📅 Mis pagos"), ("📄", "Mi póliza", "🗂️ Documentos"),
              ("🔧", "Reportar falla", "🔧 Reportar falla"), ("🪪", "Mi licencia", "🗂️ Documentos")], "chofer")
     if cam:
@@ -1052,6 +1146,8 @@ def chofer_pago(user):
 
     with st.container(border=True):
         st.markdown(f"### {etiqueta_semana(n)}")
+        if n < semana_actual() and semana_cumplida(user["id"], n):
+            st.success("🎉 ¡Semana pagada completa y a tiempo!")
         a, b, c = st.columns(3)
         a.metric("Cuota", money(e["cuota"]))
         b.metric("Pagado", money(e["pagado"]))
