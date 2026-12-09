@@ -160,6 +160,11 @@ h1, h2, h1 span, h2 span, [data-testid="stHeading"] h1, [data-testid="stHeading"
 .st-key-nav [data-stale="true"], .st-key-top [data-stale="true"], [data-testid="stSidebar"] [data-stale="true"],
 .st-key-nav.stale-element, .st-key-top .stale-element, [data-testid="stSidebar"] .stale-element { opacity:1 !important; }
 @media (prefers-reduced-motion: reduce) { [class*="st-key-pg-"] { animation:none; } }
+
+/* oculta la barra de Streamlit (Share, estrella, lápiz, GitHub, menú) */
+header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stDecoration"],
+[data-testid="stStatusWidget"], #MainMenu, footer { display:none !important; }
+[data-testid="stMain"] .block-container { padding-top:1.2rem !important; }
 </style>
 """, unsafe_allow_html=True)
 
