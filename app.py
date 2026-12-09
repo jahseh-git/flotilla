@@ -1722,30 +1722,61 @@ def _clave_ia():
         return None
 
 
+@st.cache_resource(show_spinner=False)
+def _cliente_ia(clave: str):
+    from google import genai
+    return genai.Client(api_key=clave)  # se crea una sola vez y se reutiliza
+
+
+def _contexto_rapido(user) -> str:
+    """Datos que casi siempre se necesitan, ya incluidos para ahorrar idas y vueltas a la IA."""
+    import json
+    try:
+        datos = (_ejecutar_lectura(user, "resumen_flotilla", {}) if user["rol"] == "admin"
+                 else _ejecutar_lectura(user, "mi_informacion", {}))
+        return "\nDatos actuales (úsalos directamente si bastan para responder):\n" + json.dumps(datos, ensure_ascii=False, default=str)
+    except Exception:
+        return ""
+
+
 def _responder(user, pregunta: str):
     """Manda la pregunta a Gemini (con herramientas) y guarda la respuesta en el historial."""
-    from google import genai
     from google.genai import types
     hist = st.session_state.setdefault("chat_ia", [])
     hist.append({"rol": "user", "texto": pregunta})
-    client = genai.Client(api_key=_clave_ia())
-    config = types.GenerateContentConfig(
-        system_instruction=_instrucciones(user),
-        tools=[types.Tool(function_declarations=_herramientas(user["rol"]))],
-        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
-        temperature=0.3)
+    client = _cliente_ia(_clave_ia())
+    comun = dict(system_instruction=_instrucciones(user) + _contexto_rapido(user),
+                 tools=[types.Tool(function_declarations=_herramientas(user["rol"]))],
+                 automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+                 temperature=0.3, max_output_tokens=1200)
+    configs = []
+    try:  # sin "pensar" de más: responde mucho más rápido
+        configs.append(types.GenerateContentConfig(**comun, thinking_config=types.ThinkingConfig(thinking_budget=0)))
+    except Exception:
+        pass
+    configs.append(types.GenerateContentConfig(**comun))
     contents = [types.Content(role="user" if m["rol"] == "user" else "model",
-                              parts=[types.Part.from_text(text=m["texto"])]) for m in hist[-20:] if not m.get("local")]
+                              parts=[types.Part.from_text(text=m["texto"])]) for m in hist[-12:] if not m.get("local")]
     respuesta = "Perdón, no pude responder. Intenta de nuevo en un momento."
+    preferido = st.session_state.get("ia_combo")  # recuerda el modelo/config que funcionó
+
+    def llamar():
+        combos = [(m, i) for m in MODELOS_IA for i in range(len(configs))]
+        if preferido in combos:
+            combos.remove(preferido)
+            combos.insert(0, preferido)
+        for m, i in combos:
+            try:
+                r = client.models.generate_content(model=m, contents=contents, config=configs[i])
+                st.session_state.ia_combo = (m, i)
+                return r
+            except Exception:
+                continue
+        return None
+
     try:
-        for _ in range(8):
-            resp = None
-            for modelo in MODELOS_IA:
-                try:
-                    resp = client.models.generate_content(model=modelo, contents=contents, config=config)
-                    break
-                except Exception:
-                    continue
+        for _ in range(6):
+            resp = llamar()
             if resp is None:
                 break
             llamadas = resp.function_calls or []
