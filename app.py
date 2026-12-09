@@ -203,7 +203,7 @@ header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stDecor
 @media (max-width:700px) { .ts-monto { font-size:1.8rem; } .anillo { width:96px; height:96px; flex-basis:96px; } }
 
 /* ---------- pago de hoy ---------- */
-.st-key-pago-hoy { margin-top:-6px; }
+.st-key-pago-hoy { margin-top:14px; margin-bottom:6px; }
 .hoy-caja { display:flex; gap:12px; align-items:center; background:rgba(255,122,26,.10); border:1px solid rgba(255,122,26,.35);
   border-radius:16px; padding:12px 16px; color:#c9d2ea; animation:fadeUp .5s ease both; }
 .hoy-caja b { display:block; color:#fff; } .hoy-caja.ok { background:rgba(46,204,113,.10); border-color:rgba(46,204,113,.4); }
@@ -218,6 +218,17 @@ header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stDecor
 
 .reloj-ligero { background:#18213A; border:1px solid #2f3f72; border-radius:16px; padding:12px; text-align:center; color:#c9d2ea; }
 .reloj-ligero b { font-size:1.6rem; color:#fff; }
+
+/* ---------- cuadritos de aguinaldo ---------- */
+[class*="st-key-agu-2"] button { min-height:110px !important; border-radius:18px !important;
+  background:linear-gradient(145deg,#22305c,#18213A) !important; border:1px solid #2f3f72 !important;
+  transition:transform .15s, box-shadow .15s; }
+[class*="st-key-agu-2"] button:hover { transform:translateY(-3px); border-color:#2e7d32 !important;
+  box-shadow:0 10px 22px rgba(46,125,50,.25); }
+[class*="st-key-agu-2"] button p { white-space:pre-line; line-height:1.3; font-size:.95rem; }
+[class*="st-key-agu-2"] button p:first-child { font-weight:800; font-size:1.1rem; }
+[class*="st-key-agu-2"][class*="-sel"] button { background:linear-gradient(135deg,#c62828,#2e7d32) !important;
+  border-color:transparent !important; box-shadow:0 10px 24px rgba(198,40,40,.35); color:#fff !important; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -2460,9 +2471,27 @@ Esas semanas no entregas cuenta. {('Ya elegiste ' + str(len(elegidas)) + '.') if
     if not opciones:
         st.warning("Ya no quedan semanas disponibles en esta temporada.")
         return
-    st.markdown(f"**¿Qué semana{'s' if faltan > 1 else ''} quieres?** (te falta{'n' if faltan > 1 else ''} {faltan})")
-    sel = st.pills("Semanas disponibles", opciones, selection_mode="multi", key="agu_sel",
-                   format_func=lambda w: etiqueta_semana(semana_num(w)), label_visibility="collapsed") or []
+    st.markdown(f"**¿Qué semana{'s' if faltan > 1 else ''} quieres?** Toca para elegir "
+                f"(te falta{'n' if faltan > 1 else ''} {faltan})")
+    elegidas_ui = st.session_state.setdefault("agu_ui", [])
+    cols = st.columns(3)
+    for i, w in enumerate(opciones):
+        fin = fin_tramo(w)
+        marcada = w.isoformat() in elegidas_ui
+        corta = (fin - w).days < 6
+        texto = (f"{'✅' if marcada else '🎁'} {nombre_semana(semana_num(w))}\n\n"
+                 f"{w.day} {MESES[w.month - 1][:3].lower()} – {fin.day} {MESES[fin.month - 1][:3].lower()}"
+                 + ("\n\n(semana corta)" if corta else ""))
+        with cols[i % 3].container(key=f"agu-{w.isoformat()}{'-sel' if marcada else ''}"):
+            if st.button(texto, key=f"agu_b_{w.isoformat()}", use_container_width=True):
+                if marcada:
+                    elegidas_ui.remove(w.isoformat())
+                elif len(elegidas_ui) < faltan:
+                    elegidas_ui.append(w.isoformat())
+                else:
+                    st.toast(f"Solo puedes elegir {faltan}.")
+                st.rerun()
+    sel = [date.fromisoformat(x) for x in elegidas_ui if date.fromisoformat(x) in opciones]
     if len(sel) > faltan:
         st.warning(f"Solo puedes elegir {faltan}.")
     elif sel and st.button(f"✅ Confirmar {len(sel)} semana{'s' if len(sel) > 1 else ''}", type="primary",
@@ -2472,6 +2501,7 @@ Esas semanas no entregas cuenta. {('Ya elegiste ' + str(len(elegidas)) + '.') if
         for w in sel:  # si ya se había cobrado algún día de esa semana, se quita
             q("cargos").delete().eq("chofer_id", user["id"]).gte("fecha", w.isoformat()) \
                 .lte("fecha", fin_tramo(w).isoformat()).execute()
+        st.session_state.agu_ui = []
         st.balloons()
         st.toast("🎁 ¡Listo! Disfruta tu aguinaldo")
         st.rerun()
