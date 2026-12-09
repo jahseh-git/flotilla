@@ -171,7 +171,7 @@ header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stDecor
 @media (max-width:700px) { [data-testid="stChatInput"] { margin-bottom:64px; } }
 
 /* ---------- burbuja del asistente ---------- */
-.st-key-burbuja { position:fixed !important; right:22px; bottom:26px; z-index:1002; width:auto !important; }
+.st-key-burbuja { position:fixed !important; right:22px; bottom:84px; z-index:1002; width:auto !important; }
 .st-key-burbuja [data-testid="stPopover"] > div > button, .st-key-burbuja button[data-testid="stPopoverButton"],
 .st-key-burbuja [data-testid="stPopover"] button {
   width:62px !important; height:62px !important; border-radius:50% !important; padding:0 !important;
@@ -1382,10 +1382,52 @@ def _herramientas_base(rol: str) -> list:
          "parameters": S(camioneta=txt("Nombre o placas de la camioneta"))},
         {"name": "reportar_falla", "description": "Registra una falla de una camioneta.",
          "parameters": S(camioneta=txt("Nombre o placas"), descripcion=txt("Qué le pasa"))},
+        {"name": "listar_usuarios", "description": "Lista todos los usuarios (choferes y administradores) con su usuario "
+         "de acceso, tipo, si está activo y su camioneta.", "parameters": S()},
+        {"name": "info_camioneta", "description": "Todo sobre una camioneta: chofer, cuota por día, días de descanso, "
+         "próximo aceite y verificación, documentos cargados.", "parameters": S(camioneta=txt("Nombre o placas"))},
+        {"name": "estado_semana", "description": "Tabla de una semana: por chofer cuota, pagado y falta. "
+         "Sin número = semana actual.", "parameters": S(semana=num("Número de semana (opcional)"))},
+        {"name": "historial_pagos", "description": "Últimos pagos registrados, opcionalmente de un chofer.",
+         "parameters": S(chofer=txt("Nombre del chofer (opcional)"))},
+        {"name": "cambiar_contrasena", "description": "Cambia la contraseña de un usuario. La app genera una nueva "
+         "contraseña sencilla y se la muestra solo al administrador.", "parameters": S(usuario=txt("Nombre o usuario"))},
+        {"name": "crear_usuario", "description": "Crea un usuario nuevo con contraseña generada por la app.",
+         "parameters": S(nombre=txt("Nombre completo"), tipo=txt("chofer o administrador"))},
+        {"name": "activar_usuario", "description": "Quita o devuelve el acceso a un usuario.",
+         "parameters": S(usuario=txt("Nombre o usuario"), activo={"type": "BOOLEAN", "description": "true = dar acceso, false = quitar acceso"})},
+        {"name": "asignar_chofer", "description": "Asigna un chofer a una camioneta (o la deja sin chofer con 'ninguno').",
+         "parameters": S(camioneta=txt("Nombre o placas"), chofer=txt("Nombre del chofer o 'ninguno'"))},
+        {"name": "cambiar_cuota", "description": "Cambia la cuota por día de una camioneta.",
+         "parameters": S(camioneta=txt("Nombre o placas"), monto=num("Cuota por día en pesos"))},
+        {"name": "cambiar_descansos", "description": "Cambia los días de la semana que descansa una camioneta.",
+         "parameters": S(camioneta=txt("Nombre o placas"),
+                         dias={"type": "ARRAY", "items": {"type": "STRING"}, "description": "Ej. ['domingo','jueves']"})},
     ]
 
 
-ACCIONES_CON_CONFIRMACION = {"registrar_pago", "aprobar_pagos", "registrar_cambio_aceite", "reportar_falla"}
+ACCIONES_CON_CONFIRMACION = {"registrar_pago", "aprobar_pagos", "registrar_cambio_aceite", "reportar_falla",
+                             "cambiar_contrasena", "crear_usuario", "activar_usuario", "asignar_chofer",
+                             "cambiar_cuota", "cambiar_descansos"}
+
+
+def _buscar_usuario(nombre: str):
+    n = norm_usuario(nombre or "")
+    cands = [u for u in usuarios() if n and (n in norm_usuario(u["nombre"]) or n == norm_usuario(u["usuario"]))]
+    if not cands:
+        return None, f"No encontré al usuario '{nombre}'."
+    exactos = [u for u in cands if n == norm_usuario(u["usuario"])]
+    if len(exactos) == 1:
+        return exactos[0], None
+    if len(cands) > 1:
+        return None, "Hay varios usuarios que coinciden: " + ", ".join(f"{u['nombre']} ({u['usuario']})" for u in cands)
+    return cands[0], None
+
+
+def _contrasena_nueva() -> str:
+    import secrets
+    palabras = ["casa", "perro", "mesa", "llave", "arbol", "playa", "fresa", "gato", "nube", "lago", "flor", "tigre"]
+    return secrets.choice(palabras) + str(secrets.randbelow(9000) + 1000)
 
 
 def _ejecutar_lectura(user, nombre, args) -> dict:
@@ -1422,6 +1464,47 @@ def _ejecutar_lectura(user, nombre, args) -> dict:
     if nombre == "estado_chofer":
         u, err = _buscar_chofer(args.get("chofer"))
         return {"error": err} if err else {"chofer": u["nombre"], **_estado_semana(u["id"])}
+    if user["rol"] != "admin":
+        return {"error": "Acción no disponible."}
+    if nombre == "listar_usuarios":
+        cam_de = {c["chofer_id"]: c["nombre"] for c in camionetas() if c.get("chofer_id")}
+        return {"usuarios": [{"nombre": u["nombre"], "usuario_de_acceso": u["usuario"],
+                              "tipo": "administrador" if u["rol"] == "admin" else "chofer", "activo": u["activo"],
+                              "camioneta": cam_de.get(u["id"])} for u in usuarios()]}
+    if nombre == "info_camioneta":
+        c, err = _buscar_camioneta(args.get("camioneta"))
+        if err:
+            return {"error": err}
+        chof = {u["id"]: u["nombre"] for u in usuarios()}
+        prox_aceite = (mas_un_mes(date.fromisoformat(c["fecha_ultimo_aceite"])).isoformat()
+                       if c.get("fecha_ultimo_aceite") else None)
+        return {"camioneta": c["nombre"], "placas": c.get("placas"), "chofer": chof.get(c.get("chofer_id")),
+                "cuota_por_dia": c.get("cuota_diaria"), "dias_descanso": [DIAS[d] for d in sorted(descansos_de(c["id"]))],
+                "ultimo_aceite": c.get("fecha_ultimo_aceite"), "proximo_aceite": prox_aceite,
+                "proxima_verificacion": c.get("proxima_verificacion"), "avisos": alertas_camioneta(c),
+                "poliza_cargada": bool(c.get("poliza_path")), "tarjeta_cargada": bool(c.get("tarjeta_path"))}
+    if nombre == "estado_semana":
+        n = int(args.get("semana") or semana_actual())
+        lunes = inicio_semana(n).isoformat()
+        chof = {u["id"]: u["nombre"] for u in usuarios()}
+        tabla = {}
+        for c in rows(q("cargos").select("chofer_id,monto").eq("semana", lunes).execute()):
+            tabla.setdefault(c["chofer_id"], [0.0, 0.0])[0] += float(c["monto"])
+        for p in rows(q("pagos").select("chofer_id,monto").eq("semana", lunes).eq("estado", "aprobado").execute()):
+            tabla.setdefault(p["chofer_id"], [0.0, 0.0])[1] += float(p["monto"])
+        return {"semana": etiqueta_semana(n), "choferes": [
+            {"chofer": chof.get(k), "cuota": v[0], "pagado": v[1], "falta": max(0.0, v[0] - v[1])} for k, v in tabla.items()]}
+    if nombre == "historial_pagos":
+        qq = q("pagos").select("*").order("creado", desc=True).limit(40)
+        if args.get("chofer"):
+            u, err = _buscar_chofer(args["chofer"])
+            if err:
+                return {"error": err}
+            qq = qq.eq("chofer_id", u["id"])
+        chof = {u["id"]: u["nombre"] for u in usuarios()}
+        return {"pagos": [{"chofer": chof.get(p["chofer_id"]), "monto": p["monto"], "fecha": p["fecha"],
+                           "semana": semana_num(date.fromisoformat(p["semana"] or p["fecha"])), "estado": p["estado"]}
+                          for p in rows(qq.execute())]}
     if nombre == "pagos_por_aprobar":
         chof = {u["id"]: u["nombre"] for u in usuarios("chofer")}
         return {"pagos": [{"chofer": chof.get(p["chofer_id"]), "monto": p["monto"], "fecha": p["fecha"]}
@@ -1483,6 +1566,64 @@ def _preparar_accion(user, nombre, args) -> dict:
                 return {"error": "No tienes camioneta asignada."}
             cam_id, chofer_id, nom = cam[0]["id"], user["id"], cam[0]["nombre"]
         acc.update(cam_id=cam_id, chofer_id=chofer_id, descripcion=desc, texto=f"Reportar falla de {nom}: {desc}")
+    elif not es_admin:
+        return {"error": "Eso solo lo puede hacer un administrador."}
+    elif nombre == "cambiar_contrasena":
+        u, err = _buscar_usuario(args.get("usuario"))
+        if err:
+            return {"error": err}
+        acc.update(uid=u["id"], quien=u["nombre"], usuario=u["usuario"],
+                   texto=f"Cambiar la contraseña de {u['nombre']} ({u['usuario']}) por una nueva")
+    elif nombre == "crear_usuario":
+        nom = (args.get("nombre") or "").strip()
+        if not nom:
+            return {"error": "Falta el nombre completo."}
+        rol = "admin" if "admin" in norm_usuario(args.get("tipo") or "") else "chofer"
+        base = norm_usuario(nom.split()[0])
+        existentes = {norm_usuario(u["usuario"]) for u in usuarios()}
+        usuario, k = base, 2
+        while usuario in existentes:
+            usuario, k = f"{base}{k}", k + 1
+        acc.update(nombre_nuevo=nom, rol=rol, usuario=usuario,
+                   texto=f"Crear {('administrador' if rol == 'admin' else 'chofer')} {nom} con usuario «{usuario}»")
+    elif nombre == "activar_usuario":
+        u, err = _buscar_usuario(args.get("usuario"))
+        if err:
+            return {"error": err}
+        if u["id"] == user["id"]:
+            return {"error": "No puedes quitarte el acceso a ti mismo."}
+        activo = bool(args.get("activo"))
+        acc.update(uid=u["id"], activo=activo,
+                   texto=f"{'Dar' if activo else 'Quitar'} acceso a {u['nombre']}")
+    elif nombre == "asignar_chofer":
+        c, err = _buscar_camioneta(args.get("camioneta"))
+        if err:
+            return {"error": err}
+        if norm_usuario(args.get("chofer") or "") in ("", "ninguno", "nadie", "sinchofer"):
+            acc.update(cam_id=c["id"], chofer_id=None, texto=f"Dejar {c['nombre']} sin chofer")
+        else:
+            u, err = _buscar_chofer(args.get("chofer"))
+            if err:
+                return {"error": err}
+            acc.update(cam_id=c["id"], chofer_id=u["id"], texto=f"Asignar {c['nombre']} a {u['nombre']}")
+    elif nombre == "cambiar_cuota":
+        c, err = _buscar_camioneta(args.get("camioneta"))
+        if err:
+            return {"error": err}
+        monto = float(args.get("monto") or 0)
+        if monto <= 0:
+            return {"error": "Falta la cuota por día."}
+        acc.update(cam_id=c["id"], monto=monto, texto=f"Cambiar la cuota de {c['nombre']} a {money(monto)} por día")
+    elif nombre == "cambiar_descansos":
+        c, err = _buscar_camioneta(args.get("camioneta"))
+        if err:
+            return {"error": err}
+        nums = sorted({i for d in (args.get("dias") or []) for i, nd in enumerate(DIAS)
+                       if norm_usuario(nd) == norm_usuario(d)})
+        if not nums:
+            return {"error": "No entendí los días de descanso."}
+        acc.update(cam_id=c["id"], dias=nums,
+                   texto=f"Poner de descanso a {c['nombre']}: " + ", ".join(DIAS[d] for d in nums))
     st.session_state.accion_ia = acc
     return {"ok": True, "estado": "Esperando que el usuario toque Confirmar en pantalla.", "accion": acc["texto"]}
 
@@ -1503,22 +1644,74 @@ def _confirmar_accion(user, acc):
     elif acc["nombre"] == "reportar_falla":
         q("fallas").insert({"camioneta_id": acc["cam_id"], "chofer_id": acc.get("chofer_id"),
                             "descripcion": acc["descripcion"]}).execute()
+    elif acc["nombre"] == "cambiar_contrasena":
+        pw = _contrasena_nueva()
+        q("usuarios").update({"password_hash": hash_pw(pw), "intentos_fallidos": 0, "bloqueado_hasta": None}) \
+            .eq("id", acc["uid"]).execute()
+        return f"🔑 Nueva contraseña de {acc['quien']}: usuario «{acc['usuario']}» · contraseña **{pw}**"
+    elif acc["nombre"] == "crear_usuario":
+        pw = _contrasena_nueva()
+        q("usuarios").insert({"nombre": acc["nombre_nuevo"], "usuario": acc["usuario"],
+                              "password_hash": hash_pw(pw), "rol": acc["rol"]}).execute()
+        return f"🔑 Usuario «{acc['usuario']}» · contraseña **{pw}**"
+    elif acc["nombre"] == "activar_usuario":
+        q("usuarios").update({"activo": acc["activo"]}).eq("id", acc["uid"]).execute()
+    elif acc["nombre"] == "asignar_chofer":
+        q("camionetas").update({"chofer_id": acc["chofer_id"],
+                                "asignado_desde": max(hoy, INICIO).isoformat()}).eq("id", acc["cam_id"]).execute()
+        st.session_state.pop("cargos_al", None)
+    elif acc["nombre"] == "cambiar_cuota":
+        q("camionetas").update({"cuota_diaria": acc["monto"]}).eq("id", acc["cam_id"]).execute()
+    elif acc["nombre"] == "cambiar_descansos":
+        q("camionetas").update({"dias_descanso": ",".join(str(d) for d in acc["dias"])}).eq("id", acc["cam_id"]).execute()
+        for c in rows(q("cargos").select("id,fecha").eq("camioneta_id", acc["cam_id"]).execute()):
+            if c.get("fecha") and date.fromisoformat(c["fecha"]).weekday() in acc["dias"]:
+                q("cargos").delete().eq("id", c["id"]).execute()
+        st.session_state.pop("cargos_al", None)
+    return None
 
 
 def _instrucciones(user) -> str:
-    base = (f"Eres el asistente de la app 'Camionetas', que controla una flotilla de camionetas en México. "
-            f"Hablas en español mexicano, claro, breve y amable. Hoy es {ahora():%d/%m/%Y %H:%M}. "
-            f"Hablas con {user['nombre']} ({'administrador' if user['rol'] == 'admin' else 'chofer'}). "
-            "Usa las herramientas para consultar datos reales; nunca inventes cifras. Montos en pesos con formato $1,234.00. "
-            "Para registrar, aprobar o reportar algo, usa la herramienta: la app le pedirá al usuario tocar 'Confirmar'; "
-            "dile que lo confirme en pantalla. Si falta un dato (monto, chofer), pregúntalo. "
-            "Cada camioneta paga una cuota por día trabajado; los días de descanso no se cobran. "
-            "La semana va de lunes a domingo y la Semana 1 empezó el 1 de enero de 2027. "
-            "Cada domingo se cierra la semana: el saldo a favor se reinicia y lo pendiente se acumula. ")
-    if user["rol"] == "chofer":
-        base += ("Solo puedes ver y hacer cosas del propio chofer. Si pregunta por otros choferes, dile amablemente que no "
-                 "tienes esa información. Para dudas de un accidente, recomiéndale abrir su póliza en Documentos y "
-                 "llamar a la aseguradora.")
+    es_admin = user["rol"] == "admin"
+    base = f"""Eres el asistente inteligente de la app "Camionetas", que administra una flotilla de camionetas en México.
+Hoy es {DIAS[ahora().weekday()]} {ahora():%d/%m/%Y %H:%M} (hora de México), {etiqueta_semana(semana_actual())}.
+Hablas con {user['nombre']}, que es {'ADMINISTRADOR' if es_admin else 'CHOFER'}.
+
+Cómo responder:
+- Español mexicano, claro y amable. Respuestas cortas para preguntas simples; para preguntas complejas, razona paso a paso,
+  consulta varias herramientas si hace falta y da una respuesta ordenada (listas o tablas en markdown).
+- NUNCA inventes datos: usa siempre las herramientas. Montos en pesos con formato $1,234.00.
+- Si algo es ambiguo o falta un dato (monto, chofer, camioneta), pregunta antes de actuar.
+- Para cualquier cambio usa la herramienta correspondiente: la app mostrará un botón "Confirmar"; dile al usuario que lo confirme.
+- Nunca pidas ni repitas contraseñas en el chat.
+
+Reglas del negocio:
+- Cada camioneta paga una cuota POR DÍA trabajado; sus días de descanso (por defecto domingo) no se cobran.
+- Las cuotas se cargan solas cada día. La semana va de lunes a domingo; la Semana 1 empezó el 1 de enero de 2027.
+- Cada domingo cierra la semana: el saldo a favor se reinicia y lo que se quedó debiendo se acumula.
+- Los pagos que registra un chofer quedan "pendientes" hasta que un administrador los aprueba; los que registra un administrador quedan aprobados.
+- El cambio de aceite toca un mes después del último; la verificación tiene su fecha propia.
+- Documentos: póliza y tarjeta de circulación son por camioneta (las sube el administrador); la licencia es del chofer.
+"""
+    if es_admin:
+        base += """
+Eres el asistente de un ADMINISTRADOR: tienes acceso a toda la flotilla y puedes ayudarle a administrar la página:
+consultar quién debe y cuánto, revisar semanas, historial de pagos, usuarios y camionetas; registrar y aprobar pagos;
+crear usuarios, cambiar contraseñas (la app genera una nueva y solo se la muestra al administrador), dar o quitar acceso;
+asignar choferes, cambiar cuotas y días de descanso; registrar cambio de aceite y fallas.
+Sé proactivo: si ves adeudos, pagos por aprobar, documentos faltantes o avisos vencidos, menciónalos y sugiere qué hacer.
+Guía de secciones: Resumen (vista general), Camionetas (datos de cada unidad), Pagos (cobrar y aprobar), Cuotas (tabla
+por semana), Documentos (subir póliza/tarjeta/licencia), Descansos (día de descanso por camioneta), Fallas, Usuarios.
+"""
+    else:
+        base += """
+Eres el asistente de un CHOFER: solo puedes ver y hacer cosas de SU cuenta y SU camioneta. Si pregunta por otros
+choferes, por la administración o pide cambiar contraseñas, cuotas o asignaciones, explícale con amabilidad que eso
+lo hace el administrador. Puedes: decirle cuánto debe y su estado de la semana, sus días de descanso, avisos de aceite y
+verificación, registrar un pago (queda por aprobar) y reportar fallas. Si pregunta qué hacer en un accidente, dile que
+abra su póliza en Documentos y llame a la aseguradora; si hay heridos, que llame al 911.
+Secciones del chofer: Mi camioneta, Mis pagos (calendario y pago rápido), Documentos, Reportar falla.
+"""
     return base
 
 
@@ -1542,10 +1735,10 @@ def _responder(user, pregunta: str):
         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         temperature=0.3)
     contents = [types.Content(role="user" if m["rol"] == "user" else "model",
-                              parts=[types.Part.from_text(text=m["texto"])]) for m in hist[-20:]]
+                              parts=[types.Part.from_text(text=m["texto"])]) for m in hist[-20:] if not m.get("local")]
     respuesta = "Perdón, no pude responder. Intenta de nuevo en un momento."
     try:
-        for _ in range(5):
+        for _ in range(8):
             resp = None
             for modelo in MODELOS_IA:
                 try:
@@ -1591,8 +1784,11 @@ def _confirmacion(user, key):
         c1, c2 = st.columns(2)
         if c1.button("✅ Confirmar", type="primary", use_container_width=True, key=f"ia_ok_{key}"):
             try:
-                _confirmar_accion(user, acc)
+                extra = _confirmar_accion(user, acc)
                 hist.append({"rol": "model", "texto": f"✅ Listo: {acc['texto']}."})
+                if extra:  # contraseñas: solo se muestran aquí, no se mandan a la IA
+                    hist.append({"rol": "model", "texto": extra + "\n\n_Anótala y dásela; no se volverá a mostrar._",
+                                 "local": True})
                 st.toast("✅ Hecho")
             except Exception:
                 hist.append({"rol": "model", "texto": "❌ No se pudo guardar. Intenta de nuevo."})
