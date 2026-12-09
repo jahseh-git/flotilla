@@ -222,6 +222,7 @@ def reloj(alto=200):
     color:#fff;text-shadow:0 2px 12px rgba(0,0,0,.8);pointer-events:none">
     <div id="h" style="font-size:2.1rem;font-weight:700;letter-spacing:.01em;white-space:nowrap"></div>
     <div id="f" style="font-size:.85rem;opacity:.9;text-transform:capitalize"></div>
+    <div id="fase" style="font-size:.75rem;opacity:.85;margin-top:2px"></div>
   </div>
 </div>
 <script type="module">
@@ -251,14 +252,16 @@ try{
  scene.add(new THREE.Points(g,new THREE.PointsMaterial({color:0xffffff,size:.07,transparent:true,opacity:.8})));
 
  const sol=new THREE.Vector3(1,0,0);
- const mat=new THREE.ShaderMaterial({uniforms:{dia:{value:dia},noche:{value:noche},nubes:{value:nubes},sol:{value:sol},t:{value:0}},
-  vertexShader:`varying vec2 vUv;varying vec3 vN;varying vec3 vP;void main(){vUv=uv;vN=normalize(mat3(modelMatrix)*normal);
+ const solLocal=new THREE.Vector3(1,0,0);
+ const mat=new THREE.ShaderMaterial({uniforms:{dia:{value:dia},noche:{value:noche},nubes:{value:nubes},sol:{value:solLocal},t:{value:0}},
+  vertexShader:`varying vec2 vUv;varying vec3 vN;varying vec3 vP;varying vec3 vL;void main(){vUv=uv;vL=normal;vN=normalize(mat3(modelMatrix)*normal);
    vP=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.);}`,
-  fragmentShader:`uniform sampler2D dia,noche,nubes;uniform vec3 sol;uniform float t;varying vec2 vUv;varying vec3 vN;varying vec3 vP;
-   void main(){vec3 n=normalize(vN);float l=dot(n,normalize(sol));
+  fragmentShader:`uniform sampler2D dia,noche,nubes;uniform vec3 sol;uniform float t;varying vec2 vUv;varying vec3 vN;varying vec3 vP;varying vec3 vL;
+   void main(){vec3 n=normalize(vN);float l=dot(normalize(vL),normalize(sol));
     float mezcla=smoothstep(-.12,.18,l);
-    vec3 d=texture2D(dia,vUv).rgb; float c=texture2D(nubes,vUv+vec2(t,0.)).r;
-    d=mix(d,vec3(1.),c*.85)*(.15+.95*max(l,0.));
+    vec3 d=texture2D(dia,vUv).rgb*1.45; d=mix(d,d*vec3(.85,1.05,1.35),.35);
+    float c=texture2D(nubes,vUv+vec2(t,0.)).r;
+    d=mix(d,vec3(1.),c*.6)*(.08+1.05*max(l,0.));
     vec3 nn=texture2D(noche,vUv).rgb*vec3(1.,.82,.55)*1.6*(1.-c*.7);
     vec3 col=mix(nn,d,mezcla);
     vec3 v=normalize(cameraPosition-vP); float fr=pow(1.-max(dot(v,n),0.),3.);
@@ -286,15 +289,19 @@ try{
   const d=new Date(), utc=d.getUTCHours()+d.getUTCMinutes()/60+d.getUTCSeconds()/3600;
   const doy=Math.floor((d-new Date(Date.UTC(d.getUTCFullYear(),0,0)))/864e5);
   const dec=-23.44*Math.cos(2*Math.PI*(doy+10)/365)*Math.PI/180, lon=(12-utc)*15*Math.PI/180;
-  const local=new THREE.Vector3(Math.cos(dec)*Math.cos(lon),Math.sin(dec),-Math.cos(dec)*Math.sin(lon));
-  tierra.updateMatrixWorld(true);
-  sol.copy(local.applyMatrix3(new THREE.Matrix3().setFromMatrix4(tierra.matrixWorld)).normalize());}
+  solLocal.set(Math.cos(dec)*Math.cos(lon),Math.sin(dec),-Math.cos(dec)*Math.sin(lon)).normalize();
+  const la=19.4*Math.PI/180, lo=-99.1*Math.PI/180;
+  const mx=new THREE.Vector3(Math.cos(la)*Math.cos(lo),Math.sin(la),-Math.cos(la)*Math.sin(lo));
+  const k=mx.dot(solLocal), am=new Date().toLocaleString('en-US',{...Z,hour:'numeric',hour12:false})<12;
+  document.getElementById('fase').textContent=k>.12?'☀️ De día en México':k>-.12?(am?'🌅 Amaneciendo en México':'🌇 Atardeciendo en México'):'🌙 De noche en México';}
  posSol();setInterval(posSol,15000);
 
  const reloj0=performance.now();
  (function anim(){const s=(performance.now()-reloj0)/1000;
   mat.uniforms.t.value=s*.0015;                    // nubes avanzando despacio
   giro.rotation.y=Math.sin(s*.05)*.04; cam.position.x=Math.sin(s*.03)*.05; cam.lookAt(0,0,0);
+  scene.updateMatrixWorld(true);
+  sol.copy(solLocal).applyMatrix3(new THREE.Matrix3().setFromMatrix4(tierra.matrixWorld)).normalize();
   ren.render(scene,cam);requestAnimationFrame(anim);})();
 }catch(e){ // si el teléfono no soporta 3D, queda un cielo sencillo
  document.getElementById('esc').style.background='linear-gradient(180deg,#0b1430,#1e3a8a)';}
