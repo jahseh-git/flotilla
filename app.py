@@ -9,6 +9,7 @@ Datos guardados en Supabase. Llaves en Streamlit > Settings > Secrets:
   SUPABASE_KEY = "llave service_role (secreta)"
 """
 
+import functools
 import hashlib
 import unicodedata
 from html import escape as esc
@@ -183,6 +184,37 @@ header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stDecor
 [data-testid="stPopoverBody"] { width:min(400px, 92vw) !important; max-height:72vh; overflow-y:auto;
   border-radius:20px !important; }
 @media (max-width:700px) { .st-key-burbuja { right:14px; bottom:86px; } }
+
+/* ---------- anillo de progreso semanal ---------- */
+.tarjeta-saldo { display:flex; align-items:center; justify-content:space-between; gap:16px;
+  background:linear-gradient(145deg,#22305c,#18213A); border:1px solid #2f3f72; border-radius:20px; padding:18px 22px;
+  box-shadow:0 8px 22px rgba(0,0,0,.3); animation:fadeUp .5s ease both; }
+.ts-titulo { color:#c9d2ea; font-size:.95rem; } .ts-monto { color:#FFC046; font-size:2.3rem; font-weight:800; line-height:1.15; }
+.ts-sub { color:#aab4d4; font-size:.85rem; margin-top:4px; } .anillo-pend { color:#ffd98a; font-size:.8rem; margin-top:2px; }
+.anillo { position:relative; width:118px; height:118px; flex:0 0 118px; }
+.anillo svg { width:100%; height:100%; transform:rotate(-90deg); }
+.anillo circle { fill:none; stroke-width:10; stroke-linecap:round; }
+.anillo .pista { stroke:rgba(255,255,255,.08); }
+.anillo .pend { stroke:rgba(255,192,70,.3); }
+.anillo .prog { animation:llenar 1.4s cubic-bezier(.2,.8,.2,1) both; filter:drop-shadow(0 0 6px rgba(255,160,60,.55)); }
+@keyframes llenar { from { stroke-dashoffset:var(--circ); } to { stroke-dashoffset:var(--fin); } }
+.anillo-centro { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; }
+.anillo-centro b { color:#fff; font-size:1.5rem; font-weight:800; } .anillo-centro span { color:#aab4d4; font-size:.72rem; }
+@media (max-width:700px) { .ts-monto { font-size:1.8rem; } .anillo { width:96px; height:96px; flex-basis:96px; } }
+
+/* ---------- pago de hoy ---------- */
+.st-key-pago-hoy { margin-top:-6px; }
+.hoy-caja { display:flex; gap:12px; align-items:center; background:rgba(255,122,26,.10); border:1px solid rgba(255,122,26,.35);
+  border-radius:16px; padding:12px 16px; color:#c9d2ea; animation:fadeUp .5s ease both; }
+.hoy-caja b { display:block; color:#fff; } .hoy-caja.ok { background:rgba(46,204,113,.10); border-color:rgba(46,204,113,.4); }
+.hoy-caja.descanso { background:rgba(120,135,180,.12); border-color:rgba(120,135,180,.35); }
+.hoy-ico { font-size:1.8rem; }
+.pago-ok { background:linear-gradient(135deg,#1f9d58,#2ecc71); color:#fff; border-radius:18px; padding:16px 18px;
+  display:flex; gap:14px; align-items:center; margin-bottom:12px; animation:fadeUp .4s ease both; }
+.pago-ok .chk { font-size:2.2rem; }
+
+.leyenda-g { display:flex; gap:16px; font-size:.82rem; color:#aab4d4; margin:-6px 0 12px 6px; }
+.leyenda-g span::before { content:""; display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:6px; background:var(--c); }
 </style>
 """, unsafe_allow_html=True)
 
@@ -330,6 +362,10 @@ input, textarea, [data-baseweb="select"] > div, [data-baseweb="input"] { backgro
 .tc-alert { color:#8a5a00 !important; }
 .footer { color:#8a93b0; }
 .topbar { color:#1c2440 !important; }
+.hoy-caja { color:#55607f !important; } .hoy-caja b { color:#1c2440 !important; }
+.tarjeta-saldo { background:#ffffff !important; border-color:#e2e6f0 !important; box-shadow:0 8px 22px rgba(30,40,80,.08) !important; }
+.ts-titulo, .anillo-centro b { color:#1c2440 !important; } .ts-monto { color:#e8650a !important; }
+.ts-sub, .anillo-centro span { color:#55607f !important; } .anillo .pista { stroke:rgba(30,40,80,.08) !important; }
 [class*="st-key-tiles-"] button { background:#ffffff !important; border-color:#e2e6f0 !important; color:#1c2440 !important;
   box-shadow:0 6px 16px rgba(30,40,80,.08); }
 @media (max-width:700px) { .st-key-nav { background:rgba(255,255,255,.97) !important; border-top-color:#e2e6f0 !important; } }
@@ -392,23 +428,62 @@ def mas_un_mes(d: date) -> date:
     return date(y, m, min(d.day, calendar.monthrange(y, m)[1]))
 
 
-INICIO = date(2027, 1, 1)          # arranque del conteo
-LUNES0 = date(2026, 12, 28)         # lunes de la semana que contiene el 1 de enero (Semana 1)
+INICIO = date(2026, 12, 7)         # arranque del conteo: lunes 7 de diciembre de 2026
+# Semanas de lunes a domingo, numeradas por año: la Semana 1 de cada año empieza el 1 de enero
+# (aunque sea corta) y la Semana 2 el primer lunes de enero. Al final del año la última semana
+# termina el 31 de diciembre. Internamente cada tramo tiene un número consecutivo desde INICIO.
+
+
+def _lunes(d: date) -> date:
+    return d - timedelta(days=d.weekday())
+
+
+def inicio_tramo(d: date) -> date:
+    """Primer día del tramo de semana al que pertenece d."""
+    lu = _lunes(d)
+    return lu if lu.year == d.year else date(d.year, 1, 1)
+
+
+def fin_tramo(ini: date) -> date:
+    return min(_lunes(ini) + timedelta(days=6), date(ini.year, 12, 31))
+
+
+@functools.lru_cache(maxsize=None)
+def _tramos_hasta(n: int) -> tuple:
+    out, d = [], INICIO
+    while len(out) < n:
+        out.append(d)
+        d = fin_tramo(d) + timedelta(days=1)
+    return tuple(out)
 
 
 def semana_num(d: date) -> int:
-    return max(1, (d - LUNES0).days // 7 + 1)
+    """Número consecutivo interno del tramo (1 = semana del 7 de diciembre de 2026)."""
+    if d < INICIO:
+        return 1
+    ini = inicio_tramo(d)
+    lunes_cnt = (_lunes(ini) - INICIO).days // 7 + 1
+    eneros = sum(1 for y in range(INICIO.year + 1, ini.year + 1) if date(y, 1, 1).weekday() != 0)
+    return lunes_cnt + eneros
 
 
 def inicio_semana(n: int) -> date:
-    """Lunes de la semana n (semanas de lunes a domingo)."""
-    return LUNES0 + timedelta(days=7 * (n - 1))
+    return _tramos_hasta(max(1, n))[-1]
+
+
+def numero_visible(n: int) -> int:
+    """Número de semana del año como lo ve la gente (Semana 1 = la del 1 de enero)."""
+    ini = inicio_semana(n)
+    return (_lunes(ini) - _lunes(date(ini.year, 1, 1))).days // 7 + 1
+
+
+def nombre_semana(n: int) -> str:
+    return f"Semana {numero_visible(n)}"
 
 
 def etiqueta_semana(n: int) -> str:
     ini = inicio_semana(n)
-    mostrar = max(ini, INICIO)
-    return f"Semana {n} · {mostrar:%d/%m} al {ini + timedelta(days=6):%d/%m/%Y}"
+    return f"{nombre_semana(n)} · {ini:%d/%m} al {fin_tramo(ini):%d/%m/%Y}"
 
 
 def semana_actual() -> int:
@@ -498,7 +573,7 @@ def saldo_chofer(chofer_id) -> float:
 def semana_cumplida(chofer_id, n: int) -> bool:
     """True si la semana n tuvo cuota y quedó pagada completa a más tardar el domingo."""
     lunes = inicio_semana(n)
-    domingo = (lunes + timedelta(days=6)).isoformat()
+    domingo = fin_tramo(lunes).isoformat()
     cuota = sum(float(c["monto"]) for c in rows(q("cargos").select("monto")
                 .eq("chofer_id", chofer_id).eq("semana", lunes.isoformat()).execute()))
     if cuota <= 0:
@@ -648,7 +723,7 @@ def admin_resumen():
     nombre = st.session_state.user["nombre"].split()[0]
     st.markdown(f'''<div class="hero small"><div class="hero-badge">PANEL DE ADMINISTRADOR</div>
 <div class="hero-title">{saludo()}, {esc(nombre)}</div>
-<div class="hero-sub">Semana {semana_actual()} · Así va tu flotilla hoy</div></div>''', unsafe_allow_html=True)
+<div class="hero-sub">{nombre_semana(semana_actual())} · Así va tu flotilla hoy</div></div>''', unsafe_allow_html=True)
     cams = camionetas()
     choferes = {u["id"]: u["nombre"] for u in usuarios("chofer")}
     pend = rows(q("pagos").select("id").eq("estado", "pendiente").execute())
@@ -862,9 +937,118 @@ def admin_documentos():
                                      "licencias", "usuarios", "licencia_path", u["id"])
 
 
+def admin_graficas():
+    import altair as alt
+    st.header("📈 Gráficas de pagos")
+    vista = st.segmented_control("Ver por", ["Diario", "Semanal", "Mensual"], default="Semanal",
+                                 key="graf_vista", label_visibility="collapsed") or "Semanal"
+    hoy = ahora().date()
+    cargos = pd.DataFrame(rows(q("cargos").select("chofer_id,fecha,monto").execute()))
+    pagos = pd.DataFrame(rows(q("pagos").select("chofer_id,fecha,monto").eq("estado", "aprobado").execute()))
+    if cargos.empty and pagos.empty:
+        st.info("Todavía no hay cuotas ni pagos para graficar.")
+        return
+    for df in (cargos, pagos):
+        if not df.empty:
+            df["fecha"] = pd.to_datetime(df["fecha"]).dt.date
+            df["monto"] = df["monto"].astype(float)
+
+    def periodo(d):
+        if vista == "Diario":
+            return d
+        if vista == "Semanal":
+            return inicio_semana(semana_num(d))
+        return date(d.year, d.month, 1)
+
+    def etiqueta(p):
+        if vista == "Diario":
+            return f"{DIAS[p.weekday()][:3]} {p:%d/%m}"
+        if vista == "Semanal":
+            return nombre_semana(semana_num(p)).replace("Semana ", "Sem ")
+        return f"{MESES[p.month - 1][:3]} {p.year}"
+
+    # últimos periodos (no muy lleno)
+    if vista == "Diario":
+        periodos = [hoy - timedelta(days=i) for i in range(13, -1, -1)]
+    elif vista == "Semanal":
+        n = semana_actual()
+        periodos = [inicio_semana(k) for k in range(max(1, n - 7), n + 1)]
+    else:
+        periodos, d = [], date(hoy.year, hoy.month, 1)
+        for _ in range(6):
+            periodos.insert(0, d)
+            d = date(d.year - 1, 12, 1) if d.month == 1 else date(d.year, d.month - 1, 1)
+    periodos = [p for p in periodos if p >= periodo(INICIO)]
+
+    def sumar(df):
+        if df.empty:
+            return {}
+        return df.assign(p=df["fecha"].map(periodo)).groupby("p")["monto"].sum().to_dict()
+    meta, cobr = sumar(cargos), sumar(pagos)
+    datos = pd.DataFrame([{"Periodo": etiqueta(p), "orden": i, "Cuota": meta.get(p, 0.0), "Cobrado": cobr.get(p, 0.0)}
+                          for i, p in enumerate(periodos)])
+    datos["Avance"] = (datos["Cobrado"] / datos["Cuota"].where(datos["Cuota"] > 0)).fillna(0).clip(upper=9.99)
+
+    # números clave del periodo actual
+    act = datos.iloc[-1] if not datos.empty else None
+    tot_c, tot_m = datos["Cobrado"].sum(), datos["Cuota"].sum()
+    a, b, c = st.columns(3)
+    if act is not None:
+        a.metric(f"Cobrado · {act['Periodo']}", money(act["Cobrado"]))
+        b.metric("Cuota de ese periodo", money(act["Cuota"]))
+    c.metric("Cumplimiento (lo mostrado)", f"{(tot_c / tot_m * 100) if tot_m else 0:.0f}%")
+
+    tinta = "#c9d2ea" if st.session_state.get("oscuro", True) else "#55607f"
+    base = alt.Chart(datos).encode(
+        x=alt.X("Periodo:N", sort=alt.SortField("orden"), title=None, axis=alt.Axis(labelAngle=0, labelColor=tinta,
+                                                                               domain=False, ticks=False)))
+    fondo = base.mark_bar(color="#3a4775", opacity=.55, cornerRadiusTopLeft=4, cornerRadiusTopRight=4, size=26).encode(
+        y=alt.Y("Cuota:Q", title=None, axis=alt.Axis(format="$,.0f", labelColor=tinta, grid=True,
+                                                     gridColor="rgba(255,255,255,.06)", domain=False, ticks=False)),
+        tooltip=[alt.Tooltip("Periodo:N"), alt.Tooltip("Cuota:Q", format="$,.2f"),
+                 alt.Tooltip("Cobrado:Q", format="$,.2f"), alt.Tooltip("Avance:Q", format=".0%")])
+    barras = base.mark_bar(color="#FF7A1A", cornerRadiusTopLeft=4, cornerRadiusTopRight=4, size=16).encode(
+        y="Cobrado:Q",
+        tooltip=[alt.Tooltip("Periodo:N"), alt.Tooltip("Cobrado:Q", format="$,.2f"),
+                 alt.Tooltip("Cuota:Q", format="$,.2f"), alt.Tooltip("Avance:Q", format=".0%")])
+    graf = (fondo + barras).properties(height=280, background="transparent").configure_view(stroke=None)
+    st.altair_chart(graf, use_container_width=True)
+    st.markdown("<div class='leyenda-g'><span style='--c:#FF7A1A'>Cobrado</span>"
+                "<span style='--c:#3a4775'>Cuota que tocaba</span></div>", unsafe_allow_html=True)
+
+    # cumplimiento por chofer del periodo actual (barras horizontales)
+    if periodos:
+        p0 = periodos[-1]
+        nom = {u["id"]: u["nombre"] for u in usuarios("chofer")}
+        def por_chofer(df):
+            if df.empty:
+                return {}
+            return df[df["fecha"].map(periodo) == p0].groupby("chofer_id")["monto"].sum().to_dict()
+        mc, pc = por_chofer(cargos), por_chofer(pagos)
+        filas = [{"Chofer": nom.get(k, "?").split()[0], "Cumplimiento": min(pc.get(k, 0) / v, 1.0),
+                  "Cobrado": pc.get(k, 0), "Cuota": v} for k, v in mc.items() if v > 0 and k in nom]
+        if filas:
+            st.subheader(f"Por chofer · {etiqueta(p0)}")
+            dfc = pd.DataFrame(filas).sort_values("Cumplimiento", ascending=False)
+            ch = alt.Chart(dfc).mark_bar(cornerRadiusTopRight=4, cornerRadiusBottomRight=4, size=14).encode(
+                y=alt.Y("Chofer:N", sort="-x", title=None, axis=alt.Axis(labelColor=tinta, domain=False, ticks=False)),
+                x=alt.X("Cumplimiento:Q", scale=alt.Scale(domain=[0, 1]), title=None,
+                        axis=alt.Axis(format="%", labelColor=tinta, grid=True, gridColor="rgba(255,255,255,.06)",
+                                      domain=False, ticks=False)),
+                color=alt.condition("datum.Cumplimiento >= 1", alt.value("#2ecc71"), alt.value("#FF7A1A")),
+                tooltip=[alt.Tooltip("Chofer:N"), alt.Tooltip("Cumplimiento:Q", format=".0%"),
+                         alt.Tooltip("Cobrado:Q", format="$,.2f"), alt.Tooltip("Cuota:Q", format="$,.2f")])
+            st.altair_chart(ch.properties(height=max(120, 34 * len(dfc)), background="transparent")
+                            .configure_view(stroke=None), use_container_width=True)
+            st.caption("Verde = completó su cuota del periodo · Naranja = le falta.")
+    with st.expander("Ver como tabla"):
+        st.dataframe(datos[["Periodo", "Cuota", "Cobrado", "Avance"]].style.format(
+            {"Cuota": "${:,.2f}", "Cobrado": "${:,.2f}", "Avance": "{:.0%}"}), hide_index=True, use_container_width=True)
+
+
 def admin_cuotas():
     st.header("🗓️ Calendario semanal")
-    st.caption("Semanas de lunes a domingo. La Semana 1 empieza el 1 de enero de 2027.")
+    st.caption("Semanas de lunes a domingo, numeradas por año. La Semana 1 de cada año empieza el 1 de enero.")
     n = selector_semana(key="sem_cuotas")
     sem = inicio_semana(n)
 
@@ -891,7 +1075,7 @@ def admin_cuotas():
                       "Días": g["dias"], "Cuota": money(cuota), "Pagado": money(pag), "Falta": money(falta),
                       "Estado": "✅ Pagada" if falta == 0 else ("🟡 Parcial" if pag > 0 else "⏳ Pendiente")})
     if tabla:
-        st.subheader(f"Semana {n}")
+        st.subheader(nombre_semana(n))
         st.dataframe(pd.DataFrame(tabla), hide_index=True, use_container_width=True)
     else:
         st.info("Esta semana todavía no tiene días cobrados.")
@@ -954,7 +1138,7 @@ def admin_pagos():
                         q("pagos").insert({"chofer_id": cid, "camioneta_id": cam["id"] if cam else None,
                                            "monto": falta, "fecha": ahora().date().isoformat(),
                                            "semana": lunes, "estado": "aprobado"}).execute()
-                        st.session_state.pago_admin_ok = f"{money(falta)} de {u['nombre']} · Semana {n}"
+                        st.session_state.pago_admin_ok = f"{money(falta)} de {u['nombre']} · {nombre_semana(n)}"
                         st.rerun()
                 c1, c2 = st.columns([3, 2], vertical_alignment="bottom")
                 otro = c1.number_input("Otra cantidad", min_value=0.0, step=100.0, key=f"otro_{cid}")
@@ -965,7 +1149,7 @@ def admin_pagos():
                         q("pagos").insert({"chofer_id": cid, "camioneta_id": cam["id"] if cam else None,
                                            "monto": otro, "fecha": ahora().date().isoformat(),
                                            "semana": lunes, "estado": "aprobado"}).execute()
-                        st.session_state.pago_admin_ok = f"{money(otro)} de {u['nombre']} · Semana {n}"
+                        st.session_state.pago_admin_ok = f"{money(otro)} de {u['nombre']} · {nombre_semana(n)}"
                         st.rerun()
 
     with st.expander("📅 Registrar un pago de otra semana"):
@@ -981,7 +1165,7 @@ def admin_pagos():
                     q("pagos").insert({"chofer_id": choferes_d[quien], "camioneta_id": cam, "monto": monto,
                                        "semana": inicio_semana(n).isoformat(),
                                        "nota": nota, "estado": "aprobado"}).execute()
-                    st.session_state.pago_admin_ok = f"{money(monto)} de {quien} · Semana {n}"
+                    st.session_state.pago_admin_ok = f"{money(monto)} de {quien} · {nombre_semana(n)}"
                     st.rerun()
 
 
@@ -989,7 +1173,7 @@ def admin_pagos():
     st.subheader(f"Por aprobar ({len(pend)})")
     for p in pend:
         with st.container(border=True):
-            sem_txt = f"Semana {semana_num(date.fromisoformat(p['semana'] or p['fecha']))}"
+            sem_txt = nombre_semana(semana_num(date.fromisoformat(p['semana'] or p['fecha'])))
             st.markdown(f"**{nombres.get(p['chofer_id'], '?')}** · {money(p['monto'])} · {sem_txt} · {cams.get(p['camioneta_id'], '')}")
             if p.get("nota"):
                 st.caption(p["nota"])
@@ -1007,7 +1191,7 @@ def admin_pagos():
     if hist:
         st.dataframe(pd.DataFrame([{
             "Fecha": p["fecha"],
-            "Semana": f"Semana {semana_num(date.fromisoformat(p['semana'] or p['fecha']))}",
+            "Semana": nombre_semana(semana_num(date.fromisoformat(p['semana'] or p['fecha']))),
             "Chofer": nombres.get(p["chofer_id"], "?"),
             "Camioneta": cams.get(p["camioneta_id"], ""), "Monto": money(p["monto"]),
             "Estado": p["estado"], "Nota": p.get("nota") or ""} for p in hist]),
@@ -1074,17 +1258,90 @@ def admin_usuarios():
 # ---------------------------------------------------------------- vistas chofer
 def chofer_inicio(user):
     st.header(f"{saludo()}, {user['nombre'].split()[0]}")
+    ok = st.session_state.pop("pago_ok", None)
+    if ok:
+        st.markdown(f'''<div class="pago-ok"><div class="chk">✅</div><div><b>¡Pago guardado!</b>
+{money(ok["monto"])} · {date.fromisoformat(ok["fecha"]):%d/%m/%Y}<br>
+<small>Queda pendiente hasta que lo confirme el administrador.</small></div></div>''', unsafe_allow_html=True)
     st.caption(etiqueta_semana(semana_actual()))
     cam = rows(q("camionetas").select("*").eq("chofer_id", user["id"]).execute())
     saldo = saldo_chofer(user["id"])
     n_ant = semana_actual() - 1
     if n_ant >= 1 and semana_cumplida(user["id"], n_ant):
         st.markdown(f'''<div class="pago-ok"><div class="chk">🎉</div><div><b>¡Felicidades! Pagaste a tiempo</b>
-Cumpliste completa la Semana {n_ant}. ¡Sigue así! 💪</div></div>''', unsafe_allow_html=True)
+Cumpliste completa la {nombre_semana(n_ant)}. ¡Sigue así! 💪</div></div>''', unsafe_allow_html=True)
         if not st.session_state.get("festejo_visto"):
             st.balloons()
             st.session_state.festejo_visto = True
-    st.metric("Debes" if saldo > 0 else "Saldo a favor esta semana", money(abs(saldo)))
+    # ---- tarjeta de saldo con anillo de progreso de la semana
+    n = semana_actual()
+    lunes = inicio_semana(n)
+    total_dias, cuota_dia = 0, 0.0
+    if cam:
+        cuota_dia = float(cam[0].get("cuota_diaria") or 0)
+        desc = descansos_de(cam[0]["id"])
+        total_dias = sum(1 for i in range((fin_tramo(lunes) - lunes).days + 1) if (lunes + timedelta(days=i)) >= INICIO
+                         and not es_descanso(lunes + timedelta(days=i), desc))
+    meta = total_dias * cuota_dia
+    e = estado_semanas(user["id"]).get(lunes.isoformat()) or {"pagado": 0, "pendiente": 0}
+    pagado, pendiente = float(e["pagado"]), float(e["pendiente"])
+    pct = min(1.0, pagado / meta) if meta else 0.0
+    pct_pend = min(1.0 - pct, pendiente / meta) if meta else 0.0
+    dias_cubiertos = min(total_dias, int(pagado // cuota_dia)) if cuota_dia else 0
+    R, CIRC = 46, 2 * 3.14159 * 46
+    color = "#2ecc71" if pct >= 1 else "#FFC046"
+    titulo = "Llevas abonado esta semana"
+    extra = f"<div class='anillo-pend'>+{money(pendiente)} por confirmar</div>" if pendiente > 0 else ""
+    st.markdown(f"""
+<div class="tarjeta-saldo">
+  <div><div class="ts-titulo">{titulo}</div><div class="ts-monto">{money(pagado)}</div>{extra}</div>
+  <div class="anillo" title="Progreso de la semana">
+    <svg viewBox="0 0 110 110">
+      <defs><linearGradient id="gA" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#FF7A1A"/><stop offset="1" stop-color="{color}"/></linearGradient></defs>
+      <circle cx="55" cy="55" r="{R}" class="pista"/>
+      <circle cx="55" cy="55" r="{R}" class="pend" stroke-dasharray="{CIRC * (pct + pct_pend):.1f} {CIRC:.1f}"/>
+      <circle cx="55" cy="55" r="{R}" class="prog" stroke="url(#gA)"
+        style="--fin:{CIRC * (1 - pct):.1f};--circ:{CIRC:.1f}" stroke-dasharray="{CIRC:.1f}" stroke-dashoffset="{CIRC * (1 - pct):.1f}"/>
+    </svg>
+    <div class="anillo-centro"><b>{int(round(pct * 100))}%</b><span>{dias_cubiertos} de {total_dias} días</span></div>
+  </div>
+</div>""", unsafe_allow_html=True)
+    # ---- pago de HOY en un toque (justo debajo del anillo)
+    import random
+    hoy = ahora().date()
+    rnd = random.Random(hoy.toordinal() + user["id"])
+    with st.container(key="pago-hoy"):
+        if not cam:
+            st.info("No tienes camioneta asignada por ahora.")
+        elif hoy in dias_aguinaldo(user["id"]):
+            st.markdown("""<div class="hoy-caja ok"><div class="hoy-ico">🎁</div><div><b>Esta semana es de aguinaldo</b>
+No entregas cuenta. ¡Felices fiestas! 🎄</div></div>""", unsafe_allow_html=True)
+        elif es_descanso(hoy, descansos_de(cam[0]["id"])):
+            st.markdown(f"""<div class="hoy-caja descanso"><div class="hoy-ico">😴</div><div><b>Hoy es tu día de descanso</b>
+{rnd.choice(["Por hoy puedes despreocuparte, disfruta tu día 😎", "Recarga pilas, mañana seguimos 💪",
+             "Hoy no hay cuenta que entregar. ¡Descansa!", "Aprovecha para estar con los tuyos 🏡"])}</div></div>""",
+                        unsafe_allow_html=True)
+        else:
+            hoy_pagos = [p for p in rows(q("pagos").select("monto,estado,fecha").eq("chofer_id", user["id"])
+                                         .eq("fecha", hoy.isoformat()).execute()) if p["estado"] != "rechazado"]
+            if pct >= 1:
+                st.markdown(f"""<div class="hoy-caja ok"><div class="hoy-ico">🏆</div><div><b>¡Ya cubriste toda tu semana!</b>
+{rnd.choice(["Vas al 100%, así da gusto 👏", "Semana completa, ¡crack! 🔥", "Nada pendiente por ahora. ¡Bien hecho!"])}</div></div>""",
+                            unsafe_allow_html=True)
+            elif hoy_pagos:
+                total = sum(float(p["monto"]) for p in hoy_pagos)
+                st.markdown(f"""<div class="hoy-caja ok"><div class="hoy-ico">✅</div><div><b>Ya registraste tu pago de hoy: {money(total)}</b>
+{rnd.choice(["¡Vas al día! 💪", "Excelente, sigue así 🚐", "Listo por hoy. ¡Buen camino!"])}</div></div>""",
+                            unsafe_allow_html=True)
+            else:
+                monto_hoy = float(cam[0].get("cuota_diaria") or 0)
+                st.markdown(f"""<div class="hoy-caja"><div class="hoy-ico">💵</div><div><b>Cuenta de hoy ({DIAS[hoy.weekday()]}): {money(monto_hoy)}</b>
+{rnd.choice(["Un toque y listo 👇", "Regístrala aquí mismo 👇", "Mantén tu semana al día 👇"])}</div></div>""",
+                            unsafe_allow_html=True)
+                if monto_hoy > 0 and st.button(f"💵 Pagar hoy {money(monto_hoy)}", type="primary",
+                                               use_container_width=True, key="pagar_hoy"):
+                    registrar_pago(user, cam[0]["id"], monto_hoy, hoy)
     st.caption("Cada domingo se cierra la semana: el saldo a favor se reinicia y lo pendiente se acumula.")
     accesos([("💵", "Pagar", "📅 Mis pagos"), ("📄", "Mi póliza", "🗂️ Documentos"),
              ("🔧", "Reportar falla", "🔧 Reportar falla"), ("🪪", "Mi licencia", "🗂️ Documentos"),
@@ -1110,7 +1367,7 @@ Cumpliste completa la Semana {n_ant}. ¡Sigue así! 💪</div></div>''', unsafe_
               "Monto": money(p["monto"]), "Estado": p["estado"]} for p in pagos]
     if movs:
         df = pd.DataFrame(movs).sort_values("Semana", ascending=False)
-        df["Semana"] = "Semana " + df["Semana"].astype(str)
+        df["Semana"] = df["Semana"].map(nombre_semana)
         st.dataframe(df, hide_index=True, use_container_width=True)
     else:
         st.caption("Sin movimientos todavía.")
@@ -1186,9 +1443,10 @@ def generar_cargos():
         ya = {r["fecha"] for r in rows(q("cargos").select("fecha").eq("camioneta_id", cam["id"])
                                        .gte("fecha", desde.isoformat()).execute())}
         extras = descansos_de(cam["id"])
+        libres = dias_aguinaldo(cam["chofer_id"])
         d = desde
         while d <= hoy:
-            if not es_descanso(d, extras) and d.isoformat() not in ya:
+            if not es_descanso(d, extras) and d.isoformat() not in ya and d not in libres:
                 nuevos.append({"chofer_id": cam["chofer_id"], "camioneta_id": cam["id"], "fecha": d.isoformat(),
                                "semana": inicio_semana(semana_num(d)).isoformat(), "monto": diaria})
             d += timedelta(days=1)
@@ -1234,7 +1492,7 @@ def chofer_pago(user):
     ok = st.session_state.pop("pago_ok", None)
     if ok:
         st.markdown(f'''<div class="pago-ok"><div class="chk">✅</div><div><b>¡Pago guardado!</b>
-{money(ok["monto"])} · {date.fromisoformat(ok["fecha"]):%d/%m/%Y} · Semana {ok["semana"]}<br>
+{money(ok["monto"])} · {date.fromisoformat(ok["fecha"]):%d/%m/%Y} · {nombre_semana(ok["semana"])}<br>
 <small>Queda pendiente hasta que lo confirme el administrador.</small></div></div>''', unsafe_allow_html=True)
 
     # ---- registro rápido
@@ -1242,9 +1500,9 @@ def chofer_pago(user):
     e0 = semanas.get(inicio_semana(n0).isoformat()) or {"cuota": 0, "pagado": 0, "pendiente": 0, "pagos": []}
     falta0 = max(0.0, e0["cuota"] - e0["pagado"] - e0["pendiente"])
     with st.container(border=True):
-        st.markdown(f"### 💵 Pago rápido · Semana {n0}")
+        st.markdown(f"### 💵 Pago rápido · {nombre_semana(n0)}")
         if hoy < INICIO:
-            st.caption("Los pagos empiezan a contar desde el 1 de enero de 2027.")
+            st.caption(f"Los pagos empiezan a contar desde el {INICIO:%d/%m/%Y}.")
         elif es_descanso(hoy, extras):
             st.caption("Hoy es día de descanso 😴. Puedes elegir otro día en el calendario.")
         else:
@@ -1591,7 +1849,9 @@ def _ejecutar_lectura(user, nombre, args) -> dict:
                 "proxima_verificacion": c.get("proxima_verificacion"), "avisos": alertas_camioneta(c),
                 "poliza_cargada": bool(c.get("poliza_path")), "tarjeta_cargada": bool(c.get("tarjeta_path"))}
     if nombre == "estado_semana":
-        n = int(args.get("semana") or semana_actual())
+        n = semana_actual()
+        if args.get("semana"):  # el usuario dice el número del año (ej. 50); se busca el tramo más reciente con ese número
+            n = next((k for k in range(semana_actual(), 0, -1) if numero_visible(k) == int(args["semana"])), n)
         lunes = inicio_semana(n).isoformat()
         chof = {u["id"]: u["nombre"] for u in usuarios()}
         tabla = {}
@@ -1794,7 +2054,7 @@ Cómo responder:
 
 Reglas del negocio:
 - Cada camioneta paga una cuota POR DÍA trabajado; sus días de descanso (por defecto domingo) no se cobran.
-- Las cuotas se cargan solas cada día. La semana va de lunes a domingo; la Semana 1 empezó el 1 de enero de 2027.
+- Las cuotas se cargan solas cada día. La semana va de lunes a domingo; las semanas se numeran por año (la Semana 1 empieza el 1 de enero, aunque sea corta; la Semana 2 el primer lunes). El sistema arrancó el lunes {INICIO:%d/%m/%Y}.
 - Cada domingo cierra la semana: el saldo a favor se reinicia y lo que se quedó debiendo se acumula.
 - Los pagos que registra un chofer quedan "pendientes" hasta que un administrador los aprueba; los que registra un administrador quedan aprobados.
 - El cambio de aceite toca un mes después del último; la verificación tiene su fecha propia.
@@ -2020,6 +2280,131 @@ def burbuja_asistente(user):
                 st.rerun()
 
 
+# ---------------------------------------------------------------- aguinaldo (solo diciembre y enero)
+def temporada_aguinaldo(d: date = None):
+    """Año de la temporada (dic de ese año + ene del siguiente) o None fuera de temporada."""
+    d = d or ahora().date()
+    if d.month == 12:
+        return d.year
+    if d.month == 1:
+        return d.year - 1
+    return None
+
+
+def _aguinaldo(chofer_id, anio):
+    r = rows(q("aguinaldos").select("*").eq("chofer_id", chofer_id).eq("anio", anio).execute())
+    return r[0] if r else None
+
+
+def semanas_elegidas(reg) -> list:
+    return [date.fromisoformat(x) for x in (reg.get("elegidas") or "").split(",") if x]
+
+
+def dias_aguinaldo(chofer_id) -> set:
+    """Días que no se cobran por ser semanas de aguinaldo elegidas (de cualquier temporada)."""
+    def calc():
+        out = {}
+        try:
+            for r in rows(q("aguinaldos").select("chofer_id,elegidas").execute()):
+                for ini in semanas_elegidas(r):
+                    d = ini
+                    while d <= fin_tramo(ini):
+                        out.setdefault(r["chofer_id"], set()).add(d)
+                        d += timedelta(days=1)
+        except Exception:
+            pass
+        return out
+    return _cache("aguinaldos", calc).get(chofer_id, set())
+
+
+def semanas_de_temporada(anio, desde: date) -> list:
+    """Tramos de semana de diciembre del año y enero del siguiente que aún no terminan."""
+    out, d = [], max(date(anio, 12, 1), INICIO)
+    while d <= date(anio + 1, 1, 31):
+        ini = inicio_tramo(d)
+        if fin_tramo(ini) >= desde and ini not in out and ini >= INICIO:
+            out.append(ini)
+        d = fin_tramo(ini) + timedelta(days=1)
+    return out
+
+
+def admin_aguinaldo():
+    anio = temporada_aguinaldo()
+    st.header("🎁 Aguinaldo")
+    if anio is None:
+        st.info("El aguinaldo solo se configura en diciembre y enero.")
+        return
+    st.caption(f"Temporada {anio}-{anio + 1}. Decide cuántas semanas sin entregar cuenta le tocan a cada chofer; "
+               "él elegirá cuáles en su perfil.")
+    for u in [u for u in usuarios("chofer") if u["activo"]]:
+        reg = _aguinaldo(u["id"], anio)
+        actual = int(reg["semanas"]) if reg else 0
+        elegidas = semanas_elegidas(reg) if reg else []
+        with st.container(border=True):
+            c1, c2 = st.columns([2, 3], vertical_alignment="center")
+            c1.markdown(f"**👤 {u['nombre']}**")
+            nuevo = c2.segmented_control("Semanas", [0, 1, 2], default=actual, key=f"agu_{u['id']}",
+                                         format_func=lambda x: "No le toca" if x == 0 else f"{x} semana{'s' if x > 1 else ''}",
+                                         label_visibility="collapsed")
+            if elegidas:
+                st.caption("Eligió: " + ", ".join(etiqueta_semana(semana_num(x)) for x in elegidas))
+            if nuevo is not None and nuevo != actual:
+                guardar = {"chofer_id": u["id"], "anio": anio, "semanas": nuevo,
+                           "elegidas": ",".join(x.isoformat() for x in elegidas[:nuevo])}
+                if reg:
+                    q("aguinaldos").update(guardar).eq("id", reg["id"]).execute()
+                else:
+                    q("aguinaldos").insert(guardar).execute()
+                st.toast(f"✅ Aguinaldo de {u['nombre']}: {nuevo} semana(s)")
+                st.session_state.pop("cargos_al", None)
+                st.rerun()
+            if elegidas and st.button("↩️ Quitarle las semanas elegidas", key=f"agu_reset_{u['id']}"):
+                q("aguinaldos").update({"elegidas": ""}).eq("id", reg["id"]).execute()
+                st.session_state.pop("cargos_al", None)
+                st.rerun()
+
+
+def chofer_aguinaldo(user):
+    anio = temporada_aguinaldo()
+    st.header("🎁 Mi aguinaldo")
+    reg = _aguinaldo(user["id"], anio) if anio else None
+    if not reg or int(reg["semanas"]) == 0:
+        st.info("Por ahora no tienes semanas de aguinaldo asignadas.")
+        return
+    total = int(reg["semanas"])
+    elegidas = semanas_elegidas(reg)
+    st.markdown(f"""<div class="pago-ok" style="background:linear-gradient(135deg,#c62828,#2e7d32)"><div class="chk">🎁</div>
+<div><b>¡Tienes {total} semana{'s' if total > 1 else ''} de aguinaldo!</b>
+Esas semanas no entregas cuenta. {('Ya elegiste ' + str(len(elegidas)) + '.') if elegidas else 'Elige cuál' + ('es' if total > 1 else '') + ' quieres.'}</div></div>""",
+                unsafe_allow_html=True)
+    for x in elegidas:
+        st.success(f"✅ {etiqueta_semana(semana_num(x))}")
+    faltan = total - len(elegidas)
+    if faltan <= 0:
+        st.caption("Si quieres cambiar tus semanas, pídeselo al administrador.")
+        return
+    hoy = ahora().date()
+    opciones = [w for w in semanas_de_temporada(anio, hoy) if w not in elegidas and w >= inicio_tramo(hoy)]
+    if not opciones:
+        st.warning("Ya no quedan semanas disponibles en esta temporada.")
+        return
+    st.markdown(f"**¿Qué semana{'s' if faltan > 1 else ''} quieres?** (te falta{'n' if faltan > 1 else ''} {faltan})")
+    sel = st.pills("Semanas disponibles", opciones, selection_mode="multi", key="agu_sel",
+                   format_func=lambda w: etiqueta_semana(semana_num(w)), label_visibility="collapsed") or []
+    if len(sel) > faltan:
+        st.warning(f"Solo puedes elegir {faltan}.")
+    elif sel and st.button(f"✅ Confirmar {len(sel)} semana{'s' if len(sel) > 1 else ''}", type="primary",
+                           use_container_width=True):
+        nuevas = elegidas + sorted(sel)
+        q("aguinaldos").update({"elegidas": ",".join(x.isoformat() for x in nuevas)}).eq("id", reg["id"]).execute()
+        for w in sel:  # si ya se había cobrado algún día de esa semana, se quita
+            q("cargos").delete().eq("chofer_id", user["id"]).gte("fecha", w.isoformat()) \
+                .lte("fecha", fin_tramo(w).isoformat()).execute()
+        st.balloons()
+        st.toast("🎁 ¡Listo! Disfruta tu aguinaldo")
+        st.rerun()
+
+
 # ---------------------------------------------------------------- decoraciones por temporada
 FIESTAS = {
     "navidad":       {"msg": "🎄 ¡Felices fiestas!", "caen": ["❄️", "❅", "❆"], "colores": ["#c62828", "#2e7d32", "#f9a825"], "papel": False},
@@ -2191,13 +2576,23 @@ def main():
 
     if user["rol"] == "admin":
         paginas = {"📊 Resumen": admin_resumen, "🚐 Camionetas": admin_camionetas,
-                   "💵 Pagos": admin_pagos, "🗓️ Cuotas": admin_cuotas,
+                   "💵 Pagos": admin_pagos, "📈 Gráficas": admin_graficas, "🗓️ Cuotas": admin_cuotas,
                    "🗂️ Documentos": admin_documentos, "😴 Descansos": admin_descansos,
                    "🔧 Fallas": admin_fallas, "👥 Usuarios": admin_usuarios, "🤖 Asistente": pagina_asistente}
+        if temporada_aguinaldo():
+            paginas["🎁 Aguinaldo"] = admin_aguinaldo
     else:
         paginas = {"🚐 Mi camioneta": chofer_inicio, "📅 Mis pagos": chofer_pago,
                    "🗂️ Documentos": chofer_documentos, "🔧 Reportar falla": chofer_falla,
                    "🤖 Asistente": pagina_asistente}
+        if temporada_aguinaldo():
+            try:
+                reg = _aguinaldo(user["id"], temporada_aguinaldo())
+                if reg and int(reg["semanas"]) > 0:
+                    paginas = {**dict(list(paginas.items())[:1]), "🎁 Aguinaldo": chofer_aguinaldo,
+                               **dict(list(paginas.items())[1:])}
+            except Exception:
+                pass
 
     with st.sidebar:
         reloj()
