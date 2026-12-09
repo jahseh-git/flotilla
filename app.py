@@ -504,7 +504,7 @@ def admin_camionetas():
                 chofer = st.selectbox("Chofer asignado", list(opciones), index=list(opciones).index(actual))
                 c1, c2 = st.columns(2)
                 cuota = c1.number_input("💵 Cuota por día", value=float(cam.get("cuota_diaria") or 0), step=50.0)
-                c1.caption(f"≈ {money((cam.get('cuota_diaria') or 0) * 6)} por semana (lunes a sábado)")
+                c1.caption(f"≈ {money((cam.get('cuota_diaria') or 0) * (7 - len(descansos_de(cam['id']))))} por semana")
                 placas = c2.text_input("Placas", value=cam.get("placas") or "")
                 aceite_actual = date.fromisoformat(cam["fecha_ultimo_aceite"]) if cam.get("fecha_ultimo_aceite") else None
                 aceite = st.date_input("Último cambio de aceite", value=aceite_actual, format="DD/MM/YYYY")
@@ -610,7 +610,7 @@ def admin_cuotas():
     n = selector_semana(key="sem_cuotas")
     sem = inicio_semana(n)
 
-    st.caption("La cuota se carga sola cada día trabajado (lunes a sábado, sin contar descansos).")
+    st.caption("La cuota se carga sola cada día trabajado (sin contar los días de descanso de cada camioneta).")
 
     nombres = {u["id"]: u["nombre"] for u in usuarios("chofer")}
     cargos = rows(q("cargos").select("*").eq("semana", sem.isoformat()).execute())
@@ -762,7 +762,8 @@ def chofer_inicio(user):
         c = cam[0]
         with st.container(border=True):
             st.markdown(f"**{c['nombre']}** · {c.get('placas') or ''}")
-            st.caption(f"Cuota por día: {money(c.get('cuota_diaria') or 0)} · descansa los domingos")
+            st.caption(f"Cuota por día: {money(c.get('cuota_diaria') or 0)} · descansa: "
+                       + ", ".join(DIAS[d] for d in sorted(descansos_de(c['id']))))
             for al in alertas_camioneta(c):
                 st.warning(al)
     else:
@@ -819,13 +820,16 @@ CSS_CALENDARIO = """
 
 
 def descansos_de(cam_id) -> set:
-    if not cam_id:
-        return set()
-    return {r["fecha"] for r in rows(q("descansos").select("fecha").eq("camioneta_id", cam_id).execute())}
+    """Días de la semana que descansa la camioneta (0=lunes ... 6=domingo). Por defecto: domingo."""
+    cam = next((c for c in camionetas() if c["id"] == cam_id), None)
+    txt = (cam or {}).get("dias_descanso")
+    if txt is None or txt == "":
+        return {6}
+    return {int(x) for x in str(txt).split(",") if x.strip().isdigit()}
 
 
-def es_descanso(dia: date, extras: set) -> bool:
-    return dia.weekday() == 6 or dia.isoformat() in extras  # domingo = descanso para todas
+def es_descanso(dia: date, dias: set) -> bool:
+    return dia.weekday() in dias
 
 
 def registrar_pago(user, cam_id, monto, dia):
@@ -994,44 +998,32 @@ def chofer_pago(user):
 
 def admin_descansos():
     st.header("😴 Días de descanso")
-    st.caption("Los domingos son descanso para todas las camionetas. Aquí agregas días extra por camioneta.")
+    st.caption("Elige qué día de la semana descansa cada camioneta. Ese día no se cobra cuota, todo el año.")
     cams = camionetas()
     if not cams:
         st.info("Primero agrega tus camionetas.")
         return
-    nombres = {c["nombre"]: c["id"] for c in cams}
-    with st.container(border=True):
-        cual = st.selectbox("Camioneta", list(nombres))
-        rango = st.date_input("Día o rango de días", value=(ahora().date(), ahora().date()), format="DD/MM/YYYY")
-        if st.button("➕ Agregar descanso", type="primary", use_container_width=True):
-            ini, fin = (rango if isinstance(rango, (list, tuple)) and len(rango) == 2
-                        else (rango[0], rango[0]) if isinstance(rango, (list, tuple)) else (rango, rango))
-            ya = descansos_de(nombres[cual])
-            nuevos, d = [], ini
-            while d <= fin:
-                if d.weekday() != 6 and d.isoformat() not in ya:
-                    nuevos.append({"camioneta_id": nombres[cual], "fecha": d.isoformat()})
-                d += timedelta(days=1)
-            if nuevos:
-                q("descansos").insert(nuevos).execute()
-                for n_ in nuevos:  # si ya se había cobrado ese día, se quita
-                    q("cargos").delete().eq("camioneta_id", n_["camioneta_id"]).eq("fecha", n_["fecha"]).execute()
-            st.toast(f"✅ {len(nuevos)} día(s) de descanso guardados para {cual}")
-            st.rerun()
-
-    st.subheader("Próximos descansos")
-    hoy = ahora().date().isoformat()
-    lista = rows(q("descansos").select("*").gte("fecha", hoy).order("fecha").execute())
-    por_id = {c["id"]: c["nombre"] for c in cams}
-    if not lista:
-        st.caption("No hay descansos extra programados (solo los domingos).")
-    for r in lista:
-        c1, c2 = st.columns([4, 1])
-        c1.write(f"😴 **{por_id.get(r['camioneta_id'], '?')}** · {DIAS[date.fromisoformat(r['fecha']).weekday()]} {date.fromisoformat(r['fecha']):%d/%m/%Y}")
-        if c2.button("🗑️", key=f"del_desc_{r['id']}"):
-            q("descansos").delete().eq("id", r["id"]).execute()
-            st.session_state.pop("cargos_al", None)  # vuelve a cobrar ese día si ya pasó
-            st.rerun()
+    cols = st.columns(2)
+    for i, cam in enumerate(cams):
+        with cols[i % 2]:
+            with st.container(border=True):
+                st.markdown(f"### 🚐 {cam['nombre']}")
+                actuales = sorted(descansos_de(cam["id"]))
+                elegidos = st.multiselect("Descansa los días", list(range(7)), default=actuales,
+                                          format_func=lambda d: DIAS[d], key=f"desc_{cam['id']}")
+                if sorted(elegidos) != actuales:
+                    if st.button("💾 Guardar", key=f"gdesc_{cam['id']}", type="primary", use_container_width=True):
+                        q("camionetas").update({"dias_descanso": ",".join(str(d) for d in sorted(elegidos))}) \
+                            .eq("id", cam["id"]).execute()
+                        # quita cobros ya hechos en días que ahora son descanso
+                        for c in rows(q("cargos").select("id,fecha").eq("camioneta_id", cam["id"]).execute()):
+                            if c.get("fecha") and date.fromisoformat(c["fecha"]).weekday() in elegidos:
+                                q("cargos").delete().eq("id", c["id"]).execute()
+                        st.session_state.pop("cargos_al", None)  # recalcula los días que ahora sí se trabajan
+                        st.toast(f"✅ Descansos de {cam['nombre']} guardados")
+                        st.rerun()
+                else:
+                    st.caption("Descansa: " + (", ".join(DIAS[d] for d in actuales) or "ningún día"))
 
 
 def mostrar_documento(titulo, icono, path, nota=None):
