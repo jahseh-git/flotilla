@@ -229,6 +229,20 @@ header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stDecor
 [class*="st-key-agu-2"] button p:first-child { font-weight:800; font-size:1.1rem; }
 [class*="st-key-agu-2"][class*="-sel"] button { background:linear-gradient(135deg,#c62828,#2e7d32) !important;
   border-color:transparent !important; box-shadow:0 10px 24px rgba(198,40,40,.35); color:#fff !important; }
+
+/* ---------- mini calendario de cobro ---------- */
+[class*="st-key-sem-"] [data-testid="stHorizontalBlock"] { flex-wrap:nowrap !important; gap:5px !important; }
+[class*="st-key-sem-"] [data-testid="stColumn"] { min-width:0 !important; flex:1 1 0 !important; width:auto !important; }
+[class*="st-key-dia-"] button { min-height:66px !important; padding:2px !important; border-radius:12px !important;
+  border:1px solid rgba(255,255,255,.08) !important; background:rgba(120,135,180,.15) !important; }
+[class*="st-key-dia-"] button p { white-space:pre-line; line-height:1.15; font-size:.8rem; margin:0; }
+[class*="st-key-dia-"] button:hover:not(:disabled) { transform:translateY(-2px); border-color:#FF7A1A !important; }
+[class*="st-key-dia-"][class*="-pagado"] button { background:#1f9d58 !important; color:#fff !important; }
+[class*="st-key-dia-"][class*="-debe"] button { background:rgba(214,69,93,.22) !important; border-color:rgba(214,69,93,.6) !important; }
+[class*="st-key-dia-"][class*="-pend"] button { background:rgba(224,161,6,.3) !important; border-color:#e0a106 !important; }
+[class*="st-key-dia-"][class*="-descanso"] button { opacity:.55; border-style:dashed !important; }
+[class*="st-key-dia-"][class*="-futuro"] button, [class*="st-key-dia-"][class*="-fuera"] button { opacity:.35; }
+[class*="st-key-dia-"][class*="-hoy"] button { box-shadow:0 0 0 2px #FFC046 inset !important; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -894,6 +908,7 @@ def admin_camionetas():
                          "fecha_ultimo_aceite": aceite.isoformat() if aceite else None,
                          "proxima_verificacion": verif.isoformat() if verif else None}
                     ).eq("id", cam["id"]).execute()
+                    st.session_state.pop("cargos_al", None)
                     st.success("Guardado.")
                     st.rerun()
             if st.button("🛢️ Registrar cambio de aceite hoy", key=f"aceite_{cam['id']}"):
@@ -1169,6 +1184,58 @@ def admin_cuotas():
         st.dataframe(pd.DataFrame(data), hide_index=True, use_container_width=True)
 
 
+def tira_semana(u, cam, n):
+    """7 cuadritos (lun-dom) de la semana. Toca un día para marcarlo pagado con la cuota de la camioneta;
+    vuelve a tocarlo para deshacer. ⏳ = el chofer lo registró y espera tu aprobación (tócalo para aprobar)."""
+    cid, ini = u["id"], inicio_semana(n)
+    fin, hoy = fin_tramo(ini), ahora().date()
+    cuota = float(cam.get("cuota_diaria") or 0)
+    desc, libres = descansos_de(cam["id"]), dias_aguinaldo(cid)
+    pagos = rows(q("pagos").select("id,fecha,monto,estado").eq("chofer_id", cid)
+                 .gte("fecha", ini.isoformat()).lte("fecha", fin.isoformat()).execute())
+    lunes = _lunes(ini)
+    with st.container(key=f"sem-{cid}"):
+        cols = st.columns(7)
+        for i, col in enumerate(cols):
+            d = lunes + timedelta(days=i)
+            del_dia = [p for p in pagos if p["fecha"] == d.isoformat()]
+            aprob = sum(float(p["monto"]) for p in del_dia if p["estado"] == "aprobado")
+            pend = [p for p in del_dia if p["estado"] == "pendiente"]
+            if d < ini or d > fin:
+                estado, icono, activo = "fuera", "·", False
+            elif es_descanso(d, desc) or d in libres:
+                estado, icono, activo = "descanso", "😴" if d not in libres else "🎁", False
+            elif aprob >= cuota > 0:
+                estado, icono, activo = "pagado", "✅", True
+            elif pend:
+                estado, icono, activo = "pend", "⏳", True
+            elif d > hoy:
+                estado, icono, activo = "futuro", "", False
+            else:
+                estado, icono, activo = "debe", "", True
+            etiqueta = f"{'LMMJVSD'[i]}\n\n{d.day}\n\n{icono}"
+            with col.container(key=f"dia-{cid}-{d.isoformat()}-{estado}{'-hoy' if d == hoy else ''}"):
+                if st.button(etiqueta, key=f"d_{cid}_{d.isoformat()}", disabled=not activo or cuota <= 0,
+                             use_container_width=True):
+                    if estado == "pagado":  # deshacer: borra lo que se registró ese día
+                        for p in del_dia:
+                            if p["estado"] == "aprobado":
+                                q("pagos").delete().eq("id", p["id"]).execute()
+                        st.toast(f"↩️ Se quitó el pago del {DIAS[i]} {d.day}")
+                    elif estado == "pend":
+                        for p in pend:
+                            q("pagos").update({"estado": "aprobado"}).eq("id", p["id"]).execute()
+                        st.toast(f"✅ Aprobado el pago del {DIAS[i]} {d.day}")
+                    else:
+                        q("pagos").insert({"chofer_id": cid, "camioneta_id": cam["id"], "monto": cuota - aprob,
+                                           "fecha": d.isoformat(), "semana": ini.isoformat(),
+                                           "estado": "aprobado"}).execute()
+                        st.session_state.pago_admin_ok = (f"{money(cuota - aprob)} de {u['nombre']} · "
+                                                          f"{DIAS[i]} {d.day}")
+                    st.rerun()
+    st.caption(f"Toca un día para marcarlo pagado ({money(cuota)}). Tócalo otra vez para deshacer.")
+
+
 def admin_pagos():
     st.header("💵 Pagos")
     nombres = {u["id"]: u["nombre"] for u in usuarios()}
@@ -1215,25 +1282,29 @@ def admin_pagos():
 <div class="tc-row"><span>🚐 {esc(cam["nombre"]) if cam else "Sin camioneta"}</span>
 <span>Cuota {money(cuota)} · Pagó {money(pag)}</span></div>
 <div class="tc-row"><span>Le falta esta semana</span><b>{money(falta)}</b></div>''', unsafe_allow_html=True)
+                # ---- mini calendario de la semana: un toque = día pagado con su cuota
+                if cam:
+                    tira_semana(u, cam, n)
                 if falta > 0:
-                    if st.button(f"✅ Cobrar {money(falta)}", key=f"cobrar_{cid}", type="primary",
+                    if st.button(f"✅ Cobrar todo lo que falta ({money(falta)})", key=f"cobrar_{cid}", type="primary",
                                  use_container_width=True):
                         q("pagos").insert({"chofer_id": cid, "camioneta_id": cam["id"] if cam else None,
                                            "monto": falta, "fecha": ahora().date().isoformat(),
                                            "semana": lunes, "estado": "aprobado"}).execute()
                         st.session_state.pago_admin_ok = f"{money(falta)} de {u['nombre']} · {nombre_semana(n)}"
                         st.rerun()
-                c1, c2 = st.columns([3, 2], vertical_alignment="bottom")
-                otro = c1.number_input("Otra cantidad", min_value=0.0, step=100.0, key=f"otro_{cid}")
-                if c2.button("Registrar", key=f"reg_otro_{cid}", use_container_width=True):
-                    if otro <= 0:
-                        st.error("Pon la cantidad.")
-                    else:
-                        q("pagos").insert({"chofer_id": cid, "camioneta_id": cam["id"] if cam else None,
-                                           "monto": otro, "fecha": ahora().date().isoformat(),
-                                           "semana": lunes, "estado": "aprobado"}).execute()
-                        st.session_state.pago_admin_ok = f"{money(otro)} de {u['nombre']} · {nombre_semana(n)}"
-                        st.rerun()
+                with st.expander("✏️ Otra cantidad"):
+                    c1, c2 = st.columns([3, 2], vertical_alignment="bottom")
+                    otro = c1.number_input("Cantidad", min_value=0.0, step=100.0, key=f"otro_{cid}")
+                    if c2.button("Registrar", key=f"reg_otro_{cid}", use_container_width=True):
+                        if otro <= 0:
+                            st.error("Pon la cantidad.")
+                        else:
+                            q("pagos").insert({"chofer_id": cid, "camioneta_id": cam["id"] if cam else None,
+                                               "monto": otro, "fecha": ahora().date().isoformat(),
+                                               "semana": lunes, "estado": "aprobado"}).execute()
+                            st.session_state.pago_admin_ok = f"{money(otro)} de {u['nombre']} · {nombre_semana(n)}"
+                            st.rerun()
 
     with st.expander("📅 Registrar un pago de otra semana"):
         choferes_d = {u["nombre"]: u["id"] for u in usuarios("chofer")}
@@ -2667,10 +2738,12 @@ def main():
     st.session_state.ultima_actividad = ahora_ts
 
     # genera las cuotas diarias pendientes (una vez por sesión al día)
-    if st.session_state.get("cargos_al") != ahora().date().isoformat():
-        try:
+    import time as _t
+    if _t.time() - float(st.session_state.get("cargos_ts", 0)) > 300 or "cargos_al" not in st.session_state:
+        try:  # revisa cada 5 minutos que estén cargadas las cuotas de los días que ya pasaron
             generar_cargos()
             st.session_state.cargos_al = ahora().date().isoformat()
+            st.session_state.cargos_ts = _t.time()
         except Exception:
             pass
 
