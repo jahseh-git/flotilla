@@ -787,22 +787,134 @@ def chofer_inicio(user):
         st.caption("Sin movimientos todavía.")
 
 
+MESES = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto",
+         "Septiembre", "Octubre", "Noviembre", "Diciembre"]
+
+CSS_CALENDARIO = """
+<style>
+.st-key-cal [data-testid="stHorizontalBlock"] { flex-wrap:nowrap !important; gap:4px !important; }
+.st-key-cal [data-testid="stColumn"], .st-key-cal [data-testid="column"] { min-width:0 !important; flex:1 1 0 !important; width:auto !important; }
+.st-key-cal button { width:100%; min-height:48px; padding:2px !important; border-radius:12px !important;
+  font-weight:700; border:1px solid rgba(255,255,255,.08) !important; }
+.st-key-cal button p { font-size:.95rem; }
+[class*="st-key-d-"][class*="-pagada"] button { background:#1f9d58 !important; color:#fff !important; }
+[class*="st-key-d-"][class*="-parcial"] button { background:#e0a106 !important; color:#1b1b1b !important; }
+[class*="st-key-d-"][class*="-debe"] button { background:#d6455d !important; color:#fff !important; }
+[class*="st-key-d-"][class*="-sin"] button { background:rgba(120,135,180,.18) !important; }
+[class*="st-key-d-"][class*="-sel"] button { outline:3px solid #FFC046 !important; transform:scale(1.04); }
+[class*="st-key-d-"][class*="-hoy"] button { box-shadow:0 0 0 2px #fff inset; }
+.cal-dias { display:grid; grid-template-columns:repeat(7,1fr); gap:4px; text-align:center;
+  font-weight:800; color:#aab4d4; font-size:.8rem; margin:6px 0 2px; }
+.cal-leyenda { display:flex; flex-wrap:wrap; gap:10px; font-size:.8rem; margin-top:8px; color:#aab4d4; }
+.cal-leyenda span::before { content:""; display:inline-block; width:10px; height:10px; border-radius:3px;
+  margin-right:5px; background:var(--c); }
+</style>
+"""
+
+
+def estado_semanas(chofer_id) -> dict:
+    """{lunes_iso: {'cuota','pagado','pendiente','pagos':[...]}}"""
+    out = {}
+    for c in rows(q("cargos").select("semana,monto").eq("chofer_id", chofer_id).execute()):
+        out.setdefault(c["semana"], {"cuota": 0, "pagado": 0, "pendiente": 0, "pagos": []})["cuota"] += float(c["monto"])
+    for p in rows(q("pagos").select("semana,fecha,monto,estado").eq("chofer_id", chofer_id).execute()):
+        k = p.get("semana") or inicio_semana(semana_num(date.fromisoformat(p["fecha"]))).isoformat()
+        e = out.setdefault(k, {"cuota": 0, "pagado": 0, "pendiente": 0, "pagos": []})
+        e["pagos"].append(p)
+        if p["estado"] == "aprobado":
+            e["pagado"] += float(p["monto"])
+        elif p["estado"] == "pendiente":
+            e["pendiente"] += float(p["monto"])
+    return out
+
+
+def clase_semana(e) -> str:
+    if not e or e["cuota"] <= 0:
+        return "sin"
+    if e["pagado"] >= e["cuota"]:
+        return "pagada"
+    return "parcial" if e["pagado"] > 0 else "debe"
+
+
 def chofer_pago(user):
-    st.header("💵 Registrar pago")
-    st.caption("Registra aquí el pago en efectivo que entregaste. Queda pendiente hasta que se confirme.")
-    cam = rows(q("camionetas").select("id").eq("chofer_id", user["id"]).execute())
-    with st.form("pago", clear_on_submit=True):
-        n = selector_semana("Semana que pagas", key="sem_pago_chofer")
-        monto = st.number_input("Monto", min_value=0.0, step=100.0)
-        nota = st.text_input("Nota (opcional)")
-        if st.form_submit_button("Registrar pago", type="primary"):
+    st.markdown(CSS_CALENDARIO, unsafe_allow_html=True)
+    st.header("📅 Mis pagos")
+    hoy = ahora().date()
+    if "cal_mes" not in st.session_state:
+        base = max(hoy, INICIO)
+        st.session_state.cal_mes = (base.year, base.month)
+    anio, mes = st.session_state.cal_mes
+    semanas = estado_semanas(user["id"])
+    sel = st.session_state.get("cal_dia")
+
+    c1, c2, c3 = st.columns([1, 3, 1])
+    if c1.button("◀", use_container_width=True, disabled=(anio, mes) <= (INICIO.year, INICIO.month)):
+        st.session_state.cal_mes = (anio - 1, 12) if mes == 1 else (anio, mes - 1)
+        st.rerun()
+    c2.markdown(f"<h3 style='text-align:center;margin:0'>{MESES[mes - 1]} {anio}</h3>", unsafe_allow_html=True)
+    if c3.button("▶", use_container_width=True):
+        st.session_state.cal_mes = (anio + 1, 1) if mes == 12 else (anio, mes + 1)
+        st.rerun()
+
+    import calendar
+    with st.container(key="cal"):
+        st.markdown('<div class="cal-dias">' + "".join(f"<div>{d}</div>" for d in "LMMJVSD") + "</div>",
+                    unsafe_allow_html=True)
+        for semana in calendar.Calendar(firstweekday=0).monthdatescalendar(anio, mes):
+            cols = st.columns(7)
+            for col, dia in zip(cols, semana):
+                if dia.month != mes:
+                    col.markdown("&nbsp;", unsafe_allow_html=True)
+                    continue
+                lunes_iso = inicio_semana(semana_num(dia)).isoformat()
+                e = semanas.get(lunes_iso)
+                clase = clase_semana(e) if dia >= INICIO else "sin"
+                pago_ese_dia = e and any(p["fecha"] == dia.isoformat() for p in e["pagos"])
+                extra = ("-sel" if sel == dia.isoformat() else "") + ("-hoy" if dia == hoy else "")
+                with col.container(key=f"d-{dia.isoformat()}-{clase}{extra}"):
+                    etiqueta = f"{dia.day}{' 💵' if pago_ese_dia else ''}"
+                    if st.button(etiqueta, key=f"b{dia.isoformat()}", disabled=dia < INICIO,
+                                 use_container_width=True):
+                        st.session_state.cal_dia = dia.isoformat()
+                        st.rerun()
+        st.markdown('<div class="cal-leyenda"><span style="--c:#1f9d58">Pagada</span>'
+                    '<span style="--c:#e0a106">Parcial</span><span style="--c:#d6455d">Debes</span>'
+                    '<span style="--c:rgba(120,135,180,.5)">Sin cuota</span><span>💵 = pago ese día</span></div>',
+                    unsafe_allow_html=True)
+
+    if not sel:
+        st.info("👆 Toca un día para ver tu semana y registrar un pago.")
+        return
+    dia = date.fromisoformat(sel)
+    n = semana_num(dia)
+    e = semanas.get(inicio_semana(n).isoformat()) or {"cuota": 0, "pagado": 0, "pendiente": 0, "pagos": []}
+    falta = max(0.0, e["cuota"] - e["pagado"])
+
+    with st.container(border=True):
+        st.markdown(f"### {etiqueta_semana(n)}")
+        a, b, c = st.columns(3)
+        a.metric("Cuota", money(e["cuota"]))
+        b.metric("Pagado", money(e["pagado"]))
+        c.metric("Falta", money(falta))
+        if e["pendiente"] > 0:
+            st.caption(f"⏳ {money(e['pendiente'])} registrados esperando confirmación.")
+        for p in sorted(e["pagos"], key=lambda x: x["fecha"]):
+            icono = {"aprobado": "✅", "pendiente": "⏳", "rechazado": "❌"}.get(p["estado"], "")
+            st.write(f"{icono} {date.fromisoformat(p['fecha']):%d/%m} · {money(p['monto'])} · {p['estado']}")
+
+        st.markdown(f"**💵 Registrar pago del {dia:%d/%m/%Y}**")
+        monto = st.number_input("Monto", min_value=0.0, step=100.0,
+                                value=float(max(falta - e["pendiente"], 0)), key=f"monto_{sel}")
+        if st.button("Registrar pago", type="primary", use_container_width=True, key=f"reg_{sel}"):
             if monto <= 0:
                 st.error("Pon el monto.")
             else:
+                cam = rows(q("camionetas").select("id").eq("chofer_id", user["id"]).execute())
                 q("pagos").insert({"chofer_id": user["id"], "camioneta_id": cam[0]["id"] if cam else None,
-                                   "monto": monto, "semana": inicio_semana(n).isoformat(),
-                                   "nota": nota}).execute()
-                st.success(f"Pago de {money(monto)} registrado para la Semana {n}.")
+                                   "monto": monto, "fecha": dia.isoformat(),
+                                   "semana": inicio_semana(n).isoformat()}).execute()
+                st.toast(f"Pago de {money(monto)} registrado. Queda pendiente de confirmar ⏳")
+                st.rerun()
 
 
 def mostrar_documento(titulo, icono, path, nota=None):
@@ -890,7 +1002,7 @@ def main():
             pagina = st.radio("Menú", list(paginas))
         else:
             paginas = {"Mi camioneta": chofer_inicio, "Mis documentos": chofer_documentos,
-                       "Registrar pago": chofer_pago, "Reportar falla": chofer_falla}
+                       "Mis pagos": chofer_pago, "Reportar falla": chofer_falla}
             pagina = st.radio("Menú", list(paginas))
         if st.button("Cerrar sesión"):
             st.session_state.clear()
