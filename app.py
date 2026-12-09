@@ -661,11 +661,26 @@ def admin_resumen():
              ("🗂️", "Documentos", "🗂️ Documentos"), ("🤖", "Asistente", "🤖 Asistente"),
              ("🚐", "Camionetas", "🚐 Camionetas")], "admin")
 
+    # cuota de HOY: suma de las camionetas con chofer que trabajan hoy (las que descansan no entregan)
+    hoy = ahora().date()
+    trabajan = [c for c in cams if c.get("chofer_id") and float(c.get("cuota_diaria") or 0) > 0
+                and not es_descanso(hoy, descansos_de(c["id"]))]
+    descansan = [c for c in cams if c.get("chofer_id") and es_descanso(hoy, descansos_de(c["id"]))]
+    cobrar_hoy = sum(float(c["cuota_diaria"]) for c in trabajan)
+
     a, b, c, d = st.columns(4)
     a.metric("🚐 Camionetas", len(cams))
-    b.metric("💰 Por cobrar", money(por_cobrar))
+    b.metric(f"💰 Por cobrar hoy ({DIAS[hoy.weekday()]})", money(cobrar_hoy))
     c.metric("🧾 Pagos por aprobar", len(pend))
     d.metric("🔧 Fallas abiertas", len(fallas))
+    with st.expander(f"💰 Detalle de hoy: {len(trabajan)} trabajan · {len(descansan)} descansan"
+                     + (f" · adeudo acumulado {money(por_cobrar)}" if por_cobrar > 0 else "")):
+        for c in trabajan:
+            st.write(f"🚐 **{c['nombre']}** · {choferes.get(c['chofer_id'], '')} · {money(c['cuota_diaria'])}")
+        for c in descansan:
+            st.write(f"😴 ~~{c['nombre']}~~ · {choferes.get(c['chofer_id'], '')} · descansa hoy")
+        st.caption(f"Total a cobrar hoy: {money(cobrar_hoy)}. "
+                   f"Adeudo acumulado de semanas y días anteriores: {money(por_cobrar)}.")
 
     st.subheader("Tus camionetas")
     if not cams:
