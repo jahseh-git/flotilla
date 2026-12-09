@@ -1123,8 +1123,10 @@ def admin_graficas():
                 return {}
             return df[df["fecha"].map(periodo) == p0].groupby("chofer_id")["monto"].sum().to_dict()
         mc, pc = por_chofer(cargos), por_chofer(pagos)
-        filas = [{"Chofer": nom.get(k, "?").split()[0], "Cumplimiento": min(pc.get(k, 0) / v, 1.0),
-                  "Cobrado": pc.get(k, 0), "Cuota": v} for k, v in mc.items() if v > 0 and k in nom]
+        con_camioneta = {c["chofer_id"] for c in camionetas() if c.get("chofer_id")}
+        filas = [{"Chofer": nom[k].split()[0], "Cumplimiento": min(pc.get(k, 0) / mc[k], 1.0) if mc.get(k) else 0.0,
+                  "Cobrado": pc.get(k, 0), "Cuota": mc.get(k, 0)}
+                 for k in nom if k in con_camioneta or k in mc or k in pc]
         if filas:
             st.subheader(f"Por chofer · {etiqueta(p0)}")
             dfc = pd.DataFrame(filas).sort_values("Cumplimiento", ascending=False)
@@ -1593,7 +1595,10 @@ def generar_cargos():
         diaria = float(cam.get("cuota_diaria") or 0)
         if not cam.get("chofer_id") or diaria <= 0:
             continue
-        desde = max(INICIO, date.fromisoformat(cam["asignado_desde"]) if cam.get("asignado_desde") else INICIO)
+        asig = date.fromisoformat(cam["asignado_desde"]) if cam.get("asignado_desde") else INICIO
+        if asig > hoy:  # fecha a futuro (quedó del arranque anterior en enero): se cobra desde el inicio
+            asig = INICIO
+        desde = max(INICIO, asig)
         ya = {r["fecha"] for r in rows(q("cargos").select("fecha").eq("camioneta_id", cam["id"])
                                        .gte("fecha", desde.isoformat()).execute())}
         extras = descansos_de(cam["id"])
