@@ -523,16 +523,82 @@ def admin_camionetas():
                 q("camionetas").update({"fecha_ultimo_aceite": date.today().isoformat()}).eq("id", cam["id"]).execute()
                 st.rerun()
 
-            st.markdown("**📄 Póliza de seguro**")
-            if cam.get("poliza_path"):
-                st.caption("✅ Ya tiene póliza cargada. Puedes reemplazarla subiendo otra.")
-            pdf = st.file_uploader("Subir póliza (PDF)", type=["pdf"], key=f"pol_{cam['id']}")
-            if pdf is not None and st.button("Guardar póliza", key=f"polbtn_{cam['id']}", type="primary"):
-                path = f"polizas/{cam['id']}/{uuid.uuid4().hex}.pdf"
-                db.storage.from_(BUCKET).upload(path, pdf.getvalue(), {"content-type": "application/pdf"})
-                q("camionetas").update({"poliza_path": path}).eq("id", cam["id"]).execute()
-                st.success("Póliza guardada.")
-                st.rerun()
+
+
+def url_firmada(path):
+    try:
+        r = db.storage.from_(BUCKET).create_signed_url(path, 3600)
+        return r.get("signedURL") or r.get("signedUrl")
+    except Exception:
+        return None
+
+
+TIPOS_DOC = ["pdf", "jpg", "jpeg", "png", "webp"]
+
+
+def subir_documento(archivo, carpeta, tabla, campo, fila_id, nombre):
+    hechos = st.session_state.setdefault("docs_subidos", set())
+    if archivo is None or archivo.file_id in hechos:
+        return
+    ext = os.path.splitext(archivo.name)[1].lower() or ".pdf"
+    tipo = "application/pdf" if ext == ".pdf" else (archivo.type or "image/jpeg")
+    with st.spinner("Subiendo..."):
+        path = f"{carpeta}/{fila_id}/{uuid.uuid4().hex}{ext}"
+        db.storage.from_(BUCKET).upload(path, archivo.getvalue(), {"content-type": tipo})
+        q(tabla).update({campo: path}).eq("id", fila_id).execute()
+    hechos.add(archivo.file_id)
+    st.toast(f"{nombre} guardada ✅")
+    st.rerun()
+
+
+def bloque_documento(titulo, icono, path, key, carpeta, tabla, campo, fila_id):
+    st.markdown(f"**{icono} {titulo}**")
+    if path:
+        c1, c2 = st.columns([1, 1])
+        c1.success("✅ Cargada")
+        url = url_firmada(path)
+        if url:
+            c2.link_button("👁️ Ver", url, use_container_width=True)
+    else:
+        st.warning("⚠️ Falta subirla")
+    arch = st.file_uploader(("📤 Reemplazar" if path else "📤 Subir") + " (PDF o foto)",
+                            type=TIPOS_DOC, key=key)
+    subir_documento(arch, carpeta, tabla, campo, fila_id, titulo)
+
+
+def admin_documentos():
+    st.header("🗂️ Documentación")
+    st.caption("Sube los documentos en PDF o foto. Cada chofer verá los suyos en «Mis documentos».")
+    tab_cam, tab_chof = st.tabs(["🚐 Camionetas", "👤 Choferes"])
+
+    with tab_cam:
+        cams = camionetas()
+        if not cams:
+            st.info("Primero agrega tus camionetas en el menú Camionetas.")
+        choferes = {u["id"]: u["nombre"] for u in usuarios("chofer")}
+        cols = st.columns(2)
+        for i, cam in enumerate(cams):
+            with cols[i % 2]:
+                with st.container(border=True):
+                    st.markdown(f"### 🚐 {cam['nombre']}")
+                    st.caption(f"{cam.get('placas') or 'sin placas'} · 👤 {choferes.get(cam.get('chofer_id'), 'Sin chofer')}")
+                    bloque_documento("Póliza de seguro", "📄", cam.get("poliza_path"), f"pol_{cam['id']}",
+                                     "polizas", "camionetas", "poliza_path", cam["id"])
+                    st.divider()
+                    bloque_documento("Tarjeta de circulación", "🪪", cam.get("tarjeta_path"), f"tar_{cam['id']}",
+                                     "tarjetas", "camionetas", "tarjeta_path", cam["id"])
+
+    with tab_chof:
+        lista = rows(q("usuarios").select("id,nombre,usuario,licencia_path").eq("rol", "chofer").order("nombre").execute())
+        if not lista:
+            st.info("Todavía no hay choferes. Créalos en el menú Usuarios.")
+        cols = st.columns(2)
+        for i, u in enumerate(lista):
+            with cols[i % 2]:
+                with st.container(border=True):
+                    st.markdown(f"### 👤 {u['nombre']}")
+                    bloque_documento("Licencia de manejo", "🪪", u.get("licencia_path"), f"lic_{u['id']}",
+                                     "licencias", "usuarios", "licencia_path", u["id"])
 
 
 def admin_cuotas():
@@ -739,29 +805,36 @@ def chofer_pago(user):
                 st.success(f"Pago de {money(monto)} registrado para la Semana {n}.")
 
 
-def chofer_poliza(user):
-    st.header("📄 Mi póliza")
-    cam = rows(q("camionetas").select("nombre,placas,poliza_path").eq("chofer_id", user["id"]).execute())
-    if not cam:
+def mostrar_documento(titulo, icono, path, nota=None):
+    with st.container(border=True):
+        st.markdown(f"#### {icono} {titulo}")
+        if not path:
+            st.caption("Todavía no está cargado. Pídelo a tu administrador.")
+            return
+        url = url_firmada(path)
+        if not url:
+            st.error("No se pudo abrir. Intenta de nuevo en un momento.")
+            return
+        st.link_button(f"Abrir {titulo.lower()}", url, type="primary", use_container_width=True)
+        if not path.lower().endswith(".pdf"):
+            st.image(url, use_container_width=True)
+        if nota:
+            st.caption(nota)
+
+
+def chofer_documentos(user):
+    st.header("🗂️ Mis documentos")
+    cam = rows(q("camionetas").select("nombre,placas,poliza_path,tarjeta_path").eq("chofer_id", user["id"]).execute())
+    lic = rows(q("usuarios").select("licencia_path").eq("id", user["id"]).execute())
+    if cam:
+        c = cam[0]
+        st.caption(f"Camioneta {c['nombre']} · {c.get('placas') or ''}")
+        mostrar_documento("Póliza de seguro", "📄", c.get("poliza_path"),
+                          "En caso de accidente, llama al número de la aseguradora que aparece en la póliza.")
+        mostrar_documento("Tarjeta de circulación", "🪪", c.get("tarjeta_path"))
+    else:
         st.info("No tienes camioneta asignada por ahora.")
-        return
-    c = cam[0]
-    st.caption(f"Seguro de la camioneta {c['nombre']} · {c.get('placas') or ''}")
-    if not c.get("poliza_path"):
-        st.warning("Todavía no hay póliza cargada para tu camioneta. Pídela a tu administrador.")
-        return
-    try:
-        r = db.storage.from_(BUCKET).create_signed_url(c["poliza_path"], 3600)
-        url = r.get("signedURL") or r.get("signedUrl")
-    except Exception:
-        url = None
-    if not url:
-        st.error("No se pudo abrir la póliza. Intenta de nuevo en un momento.")
-        return
-    st.link_button("📄 Abrir mi póliza", url, type="primary", use_container_width=True)
-    st.caption("En caso de accidente, abre tu póliza y llama al número de la aseguradora que aparece ahí.")
-    st.markdown(f'<iframe src="{esc(url)}" width="100%" height="720" style="border:none;border-radius:14px"></iframe>',
-                unsafe_allow_html=True)
+    mostrar_documento("Licencia de manejo", "🪪", lic[0].get("licencia_path") if lic else None)
 
 
 def chofer_falla(user):
@@ -812,11 +885,11 @@ def main():
         st.caption("Administrador" if user["rol"] == "admin" else "Chofer")
         if user["rol"] == "admin":
             paginas = {"Resumen": admin_resumen, "Camionetas": admin_camionetas,
-                       "Cuotas": admin_cuotas, "Pagos": admin_pagos,
+                       "Cuotas": admin_cuotas, "Documentación": admin_documentos, "Pagos": admin_pagos,
                        "Fallas": admin_fallas, "Usuarios": admin_usuarios}
             pagina = st.radio("Menú", list(paginas))
         else:
-            paginas = {"Mi camioneta": chofer_inicio, "Mi póliza": chofer_poliza,
+            paginas = {"Mi camioneta": chofer_inicio, "Mis documentos": chofer_documentos,
                        "Registrar pago": chofer_pago, "Reportar falla": chofer_falla}
             pagina = st.radio("Menú", list(paginas))
         if st.button("Cerrar sesión"):
