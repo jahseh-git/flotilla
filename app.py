@@ -1030,7 +1030,7 @@ def mostrar_documento(titulo, icono, path, nota=None):
     with st.container(border=True):
         st.markdown(f"#### {icono} {titulo}")
         if not path:
-            st.caption("Todavía no está cargado. Pídelo a tu administrador.")
+            st.caption("Todavía no está cargado.")
             return
         url = url_firmada(path)
         if not url:
@@ -1055,7 +1055,14 @@ def chofer_documentos(user):
         mostrar_documento("Tarjeta de circulación", "🪪", c.get("tarjeta_path"))
     else:
         st.info("No tienes camioneta asignada por ahora.")
-    mostrar_documento("Licencia de manejo", "🪪", lic[0].get("licencia_path") if lic else None)
+    lic_path = lic[0].get("licencia_path") if lic else None
+    mostrar_documento("Licencia de manejo", "🪪", lic_path)
+    with st.container(border=True):
+        st.markdown("**📤 " + ("Actualizar mi licencia" if lic_path else "Subir mi licencia") + "**")
+        st.caption("Tómale una foto clara o sube el PDF.")
+        arch = st.file_uploader("Licencia (PDF o foto)", type=TIPOS_DOC, key="lic_chofer",
+                                label_visibility="collapsed")
+        subir_documento(arch, "licencias", "usuarios", "licencia_path", user["id"], "Licencia")
 
 
 def chofer_falla(user):
