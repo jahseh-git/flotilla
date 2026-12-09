@@ -2,3 +2,4 @@ streamlit>=1.40
 supabase>=2.10
 pandas
 pymupdf
+google-genai
