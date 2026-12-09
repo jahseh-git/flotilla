@@ -105,6 +105,28 @@ h1, h2, h1 span, h2 span, [data-testid="stHeading"] h1, [data-testid="stHeading"
     animation:fadeUp .4s ease both !important; }
   .hero { background-size:100% 100% !important; } .hero::after { display:none; }
   .tcard, .feat { box-shadow:none !important; } }
+
+/* ---------- celular ---------- */
+.topbar { font-size:.95rem; color:#c9d2ea; }
+.st-key-nav [data-testid="stButtonGroup"] { flex-wrap:wrap; gap:6px; }
+.st-key-nav button { border-radius:999px !important; padding:6px 14px !important; font-weight:700; }
+.st-key-nav button[aria-checked="true"], .st-key-nav button[kind="pillsActive"] {
+  background:linear-gradient(135deg,#FF7A1A,#ff4d6d) !important; color:#fff !important; border:none !important; }
+@media (max-width:700px) {
+  [data-testid="stMain"] .block-container { padding:1rem .7rem 5rem !important; }
+  .hero { padding:22px 20px !important; border-radius:18px; margin-bottom:16px; }
+  .hero-title { font-size:1.8rem !important; } .hero.small .hero-title { font-size:1.5rem !important; }
+  .hero-sub { font-size:.95rem; }
+  h1 { font-size:1.6rem !important; } h2 { font-size:1.35rem !important; } h3 { font-size:1.15rem !important; }
+  input, textarea, select { font-size:16px !important; }  /* evita el zoom automático en iPhone */
+  .stButton > button, .stFormSubmitButton > button, [data-testid="stLinkButton"] a { min-height:48px; font-size:1rem; }
+  [data-testid="stMetric"] { padding:10px 12px !important; }
+  [data-testid="stMetricValue"] { font-size:1.4rem !important; }
+  .st-key-nav button { padding:8px 12px !important; font-size:.9rem; }
+  .tgrid { grid-template-columns:1fr; }
+  [data-testid="stDataFrame"] { font-size:.85rem; }
+  .st-key-cal button { min-height:42px; } .st-key-cal button p { font-size:.8rem; }
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -168,6 +190,7 @@ input, textarea, [data-baseweb="select"] > div, [data-baseweb="input"] { backgro
 .tc-row b { color:#e8650a !important; }
 .tc-alert { color:#8a5a00 !important; }
 .footer { color:#8a93b0; }
+.topbar { color:#1c2440 !important; }
 </style>""", unsafe_allow_html=True)
 
 
@@ -1114,29 +1137,45 @@ def main():
         st.rerun()
     user["rol"] = u[0]["rol"]
 
+    if user["rol"] == "admin":
+        paginas = {"📊 Resumen": admin_resumen, "🚐 Camionetas": admin_camionetas,
+                   "💵 Pagos": admin_pagos, "🗓️ Cuotas": admin_cuotas,
+                   "🗂️ Documentos": admin_documentos, "😴 Descansos": admin_descansos,
+                   "🔧 Fallas": admin_fallas, "👥 Usuarios": admin_usuarios}
+    else:
+        paginas = {"🚐 Mi camioneta": chofer_inicio, "📅 Mis pagos": chofer_pago,
+                   "🗂️ Documentos": chofer_documentos, "🔧 Reportar falla": chofer_falla}
+
     with st.sidebar:
         reloj()
         boton_tema()
         st.markdown(f"**{user['nombre']}**")
         st.caption("Administrador" if user["rol"] == "admin" else "Chofer")
-        if user["rol"] == "admin":
-            paginas = {"Resumen": admin_resumen, "Camionetas": admin_camionetas,
-                       "Cuotas": admin_cuotas, "Documentación": admin_documentos, "Descansos": admin_descansos, "Pagos": admin_pagos,
-                       "Fallas": admin_fallas, "Usuarios": admin_usuarios}
-            pagina = st.radio("Menú", list(paginas))
-        else:
-            paginas = {"Mi camioneta": chofer_inicio, "Mis documentos": chofer_documentos,
-                       "Mis pagos": chofer_pago, "Reportar falla": chofer_falla}
-            pagina = st.radio("Menú", list(paginas))
-        if st.button("Cerrar sesión"):
-            st.session_state.clear()
-            st.rerun()
+
+    # barra superior: usuario + salir (visible también en celular)
+    t1, t2 = st.columns([3, 1], vertical_alignment="center")
+    t1.markdown(f"<div class='topbar'>👤 <b>{esc(user['nombre'].split()[0])}</b> · "
+                f"{'Admin' if user['rol'] == 'admin' else 'Chofer'}</div>", unsafe_allow_html=True)
+    if t2.button("Salir ↩", use_container_width=True, key="salir"):
+        st.session_state.clear()
+        st.rerun()
+
+    # menú en botones arriba: cómodo para el dedo en el celular
+    opciones = list(paginas)
+    if st.session_state.get("pagina") not in opciones:
+        st.session_state.pagina = opciones[0]
+    with st.container(key="nav"):
+        elegido = st.pills("Menú", opciones, default=st.session_state.pagina,
+                           label_visibility="collapsed", key="nav_pills")
+    if elegido and elegido != st.session_state.pagina:
+        st.session_state.pagina = elegido
+        st.session_state.pop("cal_dia", None)
+    pagina = st.session_state.pagina
 
     fn = paginas[pagina]
     if user["rol"] == "chofer":
         fn(user)
     else:
         fn()
-
 
 main()
