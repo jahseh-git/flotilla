@@ -519,8 +519,8 @@ def accesos(items, key):
     with st.container(key=f"tiles-{key}"):
         for i in range(0, len(items), 2):
             cols = st.columns(2)
-            for col, (icono, texto, destino) in zip(cols, items[i:i + 2]):
-                if col.button(f"{icono}\n\n{texto}", key=f"t-{key}-{i}-{destino}", use_container_width=True):
+            for j, (col, (icono, texto, destino)) in enumerate(zip(cols, items[i:i + 2])):
+                if col.button(f"{icono}\n\n{texto}", key=f"t-{key}-{i + j}", use_container_width=True):
                     ir(destino)
 
 
