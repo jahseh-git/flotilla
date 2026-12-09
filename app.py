@@ -29,8 +29,9 @@ st.set_page_config(page_title="Camionetas", page_icon="🚐", layout="wide")
 st.markdown("""
 <style>
 .stApp { background: radial-gradient(circle at 15% 0%, #1d2b55 0%, #0E1424 55%); }
-h1, h2, h1 span, h2 span, [data-testid="stHeading"] h1, [data-testid="stHeading"] h2 { background: linear-gradient(90deg,#FF7A1A,#FFC046); -webkit-background-clip:text;
-         -webkit-text-fill-color:transparent; font-weight:800 !important; }
+/* títulos en naranja sólido: con degradado los emojis se veían como manchas */
+h1, h2, h1 span, h2 span, [data-testid="stHeading"] h1, [data-testid="stHeading"] h2 { color:#FF9A3C !important;
+         font-weight:800 !important; }
 [data-testid="stSidebar"] { background: linear-gradient(180deg,#1a2550,#0E1424); }
 [data-testid="stMetric"], [data-testid="metric-container"], .stMetric { background: linear-gradient(135deg,#22305c,#18213A);
     border:1px solid #2f3f72; border-radius:16px; padding:14px 18px;
