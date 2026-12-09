@@ -150,6 +150,16 @@ h1, h2, h1 span, h2 span, [data-testid="stHeading"] h1, [data-testid="stHeading"
 /* sin el ícono de enlace/copiar que sale al pasar sobre los títulos */
 [data-testid="stHeaderActionElements"], [data-testid="stHeadingWithActionElements"] a[href^="#"],
 .stMarkdown h1 a, .stMarkdown h2 a, .stMarkdown h3 a, .stMarkdown h4 a, a.anchor-link { display:none !important; }
+
+/* ---------- transición entre secciones ---------- */
+@keyframes pageIn { from { opacity:0; transform:translateX(28px) scale(.985); filter:blur(3px); }
+                    to { opacity:1; transform:none; filter:none; } }
+[class*="st-key-pg-"] { animation:pageIn .45s cubic-bezier(.2,.8,.2,1) both; }
+/* lo de la sección anterior se desvanece en vez de mezclarse con la nueva */
+[data-stale="true"], .stale-element { opacity:0 !important; transition:opacity .15s ease .25s !important; }
+.st-key-nav [data-stale="true"], .st-key-top [data-stale="true"], [data-testid="stSidebar"] [data-stale="true"],
+.st-key-nav.stale-element, .st-key-top .stale-element, [data-testid="stSidebar"] .stale-element { opacity:1 !important; }
+@media (prefers-reduced-motion: reduce) { [class*="st-key-pg-"] { animation:none; } }
 </style>
 """, unsafe_allow_html=True)
 
@@ -1352,9 +1362,11 @@ def main():
     pagina = st.session_state.pagina
 
     fn = paginas[pagina]
-    if user["rol"] == "chofer":
-        fn(user)
-    else:
-        fn()
+    # cada sección vive en su propio contenedor: al cambiar de sección entra con animación
+    with st.container(key=f"pg-{user['rol']}-{opciones.index(pagina)}"):
+        if user["rol"] == "chofer":
+            fn(user)
+        else:
+            fn()
 
 main()
