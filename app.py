@@ -99,6 +99,11 @@ h1, h2, h1 span, h2 span, [data-testid="stHeading"] h1, [data-testid="stHeading"
 .tcard:hover, .feat:hover { box-shadow:0 14px 30px rgba(255,122,26,.25); }
 [data-testid="stMain"] .block-container { animation:fadeUp .45s ease both; }
 @media (prefers-reduced-motion: reduce) { * { animation:none !important; } }
+@media (max-width:700px) {  /* en celular: solo animaciones de entrada, sin efectos continuos */
+  .hero, .feat-ico, .stButton > button::after, .stFormSubmitButton > button::after, .hero::after {
+    animation:fadeUp .4s ease both !important; }
+  .hero { background-size:100% 100% !important; } .hero::after { display:none; }
+  .tcard, .feat { box-shadow:none !important; } }
 </style>
 """, unsafe_allow_html=True)
 
@@ -269,23 +274,38 @@ def ver_foto(path, ancho=250):
         st.caption("No se pudo cargar la foto.")
 
 
+_memo = {}  # se reinicia en cada carga de página: menos consultas, datos siempre frescos
+
+
+def _cache(clave, fn):
+    if clave not in _memo:
+        _memo[clave] = fn()
+    return _memo[clave]
+
+
 def usuarios(rol=None):
-    query = q("usuarios").select("id,usuario,nombre,rol,activo").order("nombre")
-    if rol:
-        query = query.eq("rol", rol)
-    return rows(query.execute())
+    todos = _cache("usuarios", lambda: rows(
+        q("usuarios").select("id,usuario,nombre,rol,activo").order("nombre").execute()))
+    return [u for u in todos if not rol or u["rol"] == rol]
 
 
 def camionetas():
-    return rows(q("camionetas").select("*").order("nombre").execute())
+    return _cache("camionetas", lambda: rows(q("camionetas").select("*").order("nombre").execute()))
+
+
+def _saldos() -> dict:
+    def calc():
+        out = {}
+        for c in rows(q("cargos").select("chofer_id,monto").execute()):
+            out[c["chofer_id"]] = out.get(c["chofer_id"], 0) + float(c["monto"])
+        for p in rows(q("pagos").select("chofer_id,monto").eq("estado", "aprobado").execute()):
+            out[p["chofer_id"]] = out.get(p["chofer_id"], 0) - float(p["monto"])
+        return out
+    return _cache("saldos", calc)
 
 
 def saldo_chofer(chofer_id) -> float:
-    cargos = rows(q("cargos").select("monto").eq("chofer_id", chofer_id).execute())
-    pagos = rows(
-        q("pagos").select("monto").eq("chofer_id", chofer_id).eq("estado", "aprobado").execute()
-    )
-    return sum(float(c["monto"]) for c in cargos) - sum(float(p["monto"]) for p in pagos)
+    return _saldos().get(chofer_id, 0.0)
 
 
 def alertas_camioneta(c) -> list:
@@ -332,6 +352,42 @@ def pantalla_setup():
                 st.rerun()
 
 
+MAX_INTENTOS = 5
+BLOQUEO_MIN = 15
+INACTIVIDAD_MIN = 30
+
+
+def intentar_login(usuario: str, pw: str):
+    r = rows(q("usuarios").select("*").eq("usuario", usuario).execute())
+    u = r[0] if r else None
+    ahora_utc = datetime.now(ZoneInfo("UTC"))
+    if u and u.get("bloqueado_hasta"):
+        hasta = datetime.fromisoformat(u["bloqueado_hasta"].replace("Z", "+00:00"))
+        if hasta > ahora_utc:
+            mins = int((hasta - ahora_utc).total_seconds() // 60) + 1
+            st.error(f"Usuario bloqueado por varios intentos fallidos. Intenta en {mins} min.")
+            return
+    if u and u["activo"] and check_pw(pw, u["password_hash"]):
+        try:
+            q("usuarios").update({"intentos_fallidos": 0, "bloqueado_hasta": None}).eq("id", u["id"]).execute()
+        except Exception:
+            pass
+        st.session_state.user = {k: u[k] for k in ("id", "usuario", "nombre", "rol")}
+        st.session_state.ultima_actividad = ahora_utc.timestamp()
+        st.rerun()
+    if u:
+        fallos = int(u.get("intentos_fallidos") or 0) + 1
+        cambio = {"intentos_fallidos": fallos}
+        if fallos >= MAX_INTENTOS:
+            cambio = {"intentos_fallidos": 0,
+                      "bloqueado_hasta": (ahora_utc + timedelta(minutes=BLOQUEO_MIN)).isoformat()}
+        try:
+            q("usuarios").update(cambio).eq("id", u["id"]).execute()
+        except Exception:
+            pass
+    st.error("Usuario o contraseña incorrectos.")
+
+
 def pantalla_login():
     arriba_izq, arriba_der = st.columns([3, 1])
     with arriba_der:
@@ -359,23 +415,13 @@ def pantalla_login():
         st.markdown('<div class="login-title">Iniciar sesión</div>'
                     '<div class="login-sub">Entra con el usuario que te dieron</div>',
                     unsafe_allow_html=True)
-        intentos = st.session_state.get("intentos", 0)
-        if intentos >= 5:
-            st.error("Demasiados intentos. Cierra y vuelve a abrir la página.")
-            return
+        if st.session_state.pop("expirada", False):
+            st.info("Tu sesión se cerró por inactividad. Vuelve a entrar.")
         with st.form("login"):
             usuario = st.text_input("👤 Usuario").strip().lower()
             pw = st.text_input("🔒 Contraseña", type="password")
             if st.form_submit_button("Entrar  →", type="primary", use_container_width=True):
-                r = rows(q("usuarios").select("*").eq("usuario", usuario).execute())
-                if r and r[0]["activo"] and check_pw(pw, r[0]["password_hash"]):
-                    u = r[0]
-                    st.session_state.user = {k: u[k] for k in ("id", "usuario", "nombre", "rol")}
-                    st.session_state.intentos = 0
-                    st.rerun()
-                else:
-                    st.session_state.intentos = intentos + 1
-                    st.error("Usuario o contraseña incorrectos.")
+                intentar_login(usuario, pw)
     st.markdown('<div class="footer">🚐 Camionetas · Control de flotilla</div>', unsafe_allow_html=True)
 
 
@@ -595,8 +641,8 @@ def admin_usuarios():
             rol = st.selectbox("Tipo", ["chofer", "admin"],
                                format_func=lambda r: "Chofer" if r == "chofer" else "Administrador")
             if st.form_submit_button("Crear"):
-                if not (nombre and usuario and len(pw) >= 6):
-                    st.error("Llena todo (contraseña mínimo 6 caracteres).")
+                if not (nombre and usuario and len(pw) >= 8):
+                    st.error("Llena todo (contraseña mínimo 8 caracteres).")
                 elif rows(q("usuarios").select("id").eq("usuario", usuario).execute()):
                     st.error("Ese usuario ya existe.")
                 else:
@@ -612,7 +658,7 @@ def admin_usuarios():
         with st.expander(f"{u['nombre']} ({u['usuario']}) · {etiqueta}{estado}"):
             with st.form(f"pw_{u['id']}", clear_on_submit=True):
                 nueva = st.text_input("Nueva contraseña", type="password")
-                if st.form_submit_button("Cambiar contraseña") and len(nueva) >= 6:
+                if st.form_submit_button("Cambiar contraseña") and len(nueva) >= 8:
                     q("usuarios").update({"password_hash": hash_pw(nueva)}).eq("id", u["id"]).execute()
                     st.success("Contraseña cambiada.")
             if u["id"] != yo:
@@ -697,6 +743,14 @@ def main():
     if not user:
         pantalla_login()
         return
+
+    # cierra la sesión tras 30 minutos sin actividad
+    ahora_ts = datetime.now(ZoneInfo("UTC")).timestamp()
+    if ahora_ts - st.session_state.get("ultima_actividad", ahora_ts) > INACTIVIDAD_MIN * 60:
+        st.session_state.clear()
+        st.session_state.expirada = True
+        st.rerun()
+    st.session_state.ultima_actividad = ahora_ts
 
     # vuelve a validar que el usuario siga activo
     u = rows(q("usuarios").select("activo,rol").eq("id", user["id"]).execute())
