@@ -21,6 +21,26 @@ from supabase import create_client
 
 st.set_page_config(page_title="Mi Flotilla", page_icon="🚐", layout="wide")
 
+st.markdown("""
+<style>
+.stApp { background: radial-gradient(circle at 15% 0%, #1d2b55 0%, #0E1424 55%); }
+h1, h2, h1 span, h2 span, [data-testid="stHeading"] h1, [data-testid="stHeading"] h2 { background: linear-gradient(90deg,#FF7A1A,#FFC046); -webkit-background-clip:text;
+         -webkit-text-fill-color:transparent; font-weight:800 !important; }
+[data-testid="stSidebar"] { background: linear-gradient(180deg,#1a2550,#0E1424); }
+[data-testid="stMetric"], [data-testid="metric-container"], .stMetric { background: linear-gradient(135deg,#22305c,#18213A);
+    border:1px solid #2f3f72; border-radius:16px; padding:14px 18px;
+    box-shadow:0 6px 18px rgba(0,0,0,.35); }
+[data-testid="stMetricValue"], [data-testid="stMetricValue"] div { color:#FFC046; font-weight:800; }
+[data-testid="stVerticalBlockBorderWrapper"] { border-radius:16px !important; border-color:#2f3f72 !important;
+    background:rgba(34,48,92,.35); }
+.stButton > button, .stFormSubmitButton > button { border-radius:12px; font-weight:700;
+    transition:transform .1s; }
+.stButton > button:hover, .stFormSubmitButton > button:hover { transform:translateY(-1px); }
+[data-testid="stExpander"] { border-radius:14px; border-color:#2f3f72; background:rgba(24,33,58,.6); }
+[data-testid="stAlert"] { border-radius:12px; }
+</style>
+""", unsafe_allow_html=True)
+
 
 # ---------------------------------------------------------------- conexión
 @st.cache_resource
@@ -475,7 +495,10 @@ def main():
             st.rerun()
 
     fn = paginas[pagina]
-    fn(user) if user["rol"] == "chofer" else fn()
+    if user["rol"] == "chofer":
+        fn(user)
+    else:
+        fn()
 
 
 main()
