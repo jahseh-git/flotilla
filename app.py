@@ -156,7 +156,7 @@ h1, h2, h1 span, h2 span, [data-testid="stHeading"] h1, [data-testid="stHeading"
 [class*="st-key-pg-"] { animation:pageIn .4s cubic-bezier(.2,.8,.2,1); }
 /* lo de la sección anterior se desvanece en vez de mezclarse con la nueva */
 [data-stale="true"], .stale-element { opacity:0 !important; transition:opacity .15s ease .25s !important; }
-.st-key-nav [data-stale="true"], .st-key-top [data-stale="true"], [data-testid="stSidebar"] [data-stale="true"],
+.st-key-burbuja [data-stale="true"], .st-key-burbuja.stale-element, .st-key-nav [data-stale="true"], .st-key-top [data-stale="true"], [data-testid="stSidebar"] [data-stale="true"],
 .st-key-nav.stale-element, .st-key-top .stale-element, [data-testid="stSidebar"] .stale-element { opacity:1 !important; }
 @media (prefers-reduced-motion: reduce) { [class*="st-key-pg-"] { animation:none; } }
 
@@ -169,6 +169,19 @@ header[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stDecor
 
 [data-testid="stChatMessage"] { border-radius:16px; animation:fadeUp .3s ease both; }
 @media (max-width:700px) { [data-testid="stChatInput"] { margin-bottom:64px; } }
+
+/* ---------- burbuja del asistente ---------- */
+.st-key-burbuja { position:fixed !important; right:22px; bottom:26px; z-index:1002; width:auto !important; }
+.st-key-burbuja [data-testid="stPopover"] > div > button, .st-key-burbuja button[data-testid="stPopoverButton"],
+.st-key-burbuja [data-testid="stPopover"] button {
+  width:62px !important; height:62px !important; border-radius:50% !important; padding:0 !important;
+  background:linear-gradient(135deg,#FF7A1A,#ff4d6d) !important; color:#fff !important; border:none !important;
+  box-shadow:0 10px 26px rgba(255,90,60,.45) !important; animation:float 3s ease-in-out infinite; }
+.st-key-burbuja [data-testid="stPopover"] button p { font-size:1.8rem !important; }
+.st-key-burbuja [data-testid="stPopover"] button svg { display:none; }
+[data-testid="stPopoverBody"] { width:min(400px, 92vw) !important; max-height:72vh; overflow-y:auto;
+  border-radius:20px !important; }
+@media (max-width:700px) { .st-key-burbuja { right:14px; bottom:86px; } }
 </style>
 """, unsafe_allow_html=True)
 
@@ -1509,59 +1522,20 @@ def _instrucciones(user) -> str:
     return base
 
 
-def pagina_asistente(user=None):
-    user = user or st.session_state.user
-    st.header("🤖 Asistente")
-    clave = st.secrets.get("GEMINI_API_KEY") if hasattr(st, "secrets") else None
-    if not clave:
-        st.warning("El asistente aún no está activado.")
-        if user["rol"] == "admin":
-            st.caption("Agrega GEMINI_API_KEY en los Secrets de Streamlit para activarlo.")
-        return
+def _clave_ia():
+    try:
+        return st.secrets.get("GEMINI_API_KEY")
+    except Exception:
+        return None
+
+
+def _responder(user, pregunta: str):
+    """Manda la pregunta a Gemini (con herramientas) y guarda la respuesta en el historial."""
     from google import genai
     from google.genai import types
-
     hist = st.session_state.setdefault("chat_ia", [])
-    if not hist:
-        ejemplos = ("“¿Quién me debe esta semana?”, “Mauricio me dio 700”, “Aprueba los pagos pendientes”"
-                    if user["rol"] == "admin" else "“¿Cuánto debo?”, “Registra que pagué 500”, “La camioneta hace un ruido raro”")
-        st.caption(f"Pregúntame o pídeme algo. Por ejemplo: {ejemplos}")
-    for m in hist:
-        with st.chat_message("user" if m["rol"] == "user" else "assistant", avatar="👤" if m["rol"] == "user" else "🤖"):
-            st.markdown(m["texto"])
-
-    # acción esperando confirmación
-    acc = st.session_state.get("accion_ia")
-    if acc:
-        with st.container(border=True):
-            st.markdown(f"**¿Confirmas?** {acc['texto']}")
-            c1, c2 = st.columns(2)
-            if c1.button("✅ Confirmar", type="primary", use_container_width=True, key="ia_ok"):
-                try:
-                    _confirmar_accion(user, acc)
-                    hist.append({"rol": "model", "texto": f"✅ Listo: {acc['texto']}."})
-                    st.toast("✅ Hecho")
-                except Exception:
-                    hist.append({"rol": "model", "texto": "❌ No se pudo guardar. Intenta de nuevo."})
-                st.session_state.accion_ia = None
-                st.rerun()
-            if c2.button("❌ Cancelar", use_container_width=True, key="ia_no"):
-                hist.append({"rol": "model", "texto": "Cancelado, no hice ningún cambio."})
-                st.session_state.accion_ia = None
-                st.rerun()
-
-    pregunta = st.chat_input("Escribe aquí...")
-    if hist and st.button("🧹 Nueva conversación", key="ia_reset"):
-        st.session_state.chat_ia = []
-        st.session_state.accion_ia = None
-        st.rerun()
-    if not pregunta:
-        return
     hist.append({"rol": "user", "texto": pregunta})
-    with st.chat_message("user", avatar="👤"):
-        st.markdown(pregunta)
-
-    client = genai.Client(api_key=clave)
+    client = genai.Client(api_key=_clave_ia())
     config = types.GenerateContentConfig(
         system_instruction=_instrucciones(user),
         tools=[types.Tool(function_declarations=_herramientas(user["rol"]))],
@@ -1570,43 +1544,124 @@ def pagina_asistente(user=None):
     contents = [types.Content(role="user" if m["rol"] == "user" else "model",
                               parts=[types.Part.from_text(text=m["texto"])]) for m in hist[-20:]]
     respuesta = "Perdón, no pude responder. Intenta de nuevo en un momento."
-    with st.chat_message("assistant", avatar="🤖"):
-        with st.spinner("Pensando..."):
-            try:
-                for _ in range(5):  # varias vueltas por si usa herramientas
-                    resp = None
-                    for modelo in MODELOS_IA:
-                        try:
-                            resp = client.models.generate_content(model=modelo, contents=contents, config=config)
-                            break
-                        except Exception:
-                            continue
-                    if resp is None:
-                        break
-                    llamadas = resp.function_calls or []
-                    if not llamadas:
-                        respuesta = resp.text or respuesta
-                        break
-                    contents.append(resp.candidates[0].content)
-                    partes = []
-                    for fc in llamadas:
-                        args = dict(fc.args or {})
-                        try:
-                            res = (_preparar_accion(user, fc.name, args) if fc.name in ACCIONES_CON_CONFIRMACION
-                                   else _ejecutar_lectura(user, fc.name, args))
-                        except Exception:
-                            res = {"error": "No se pudo consultar."}
-                        partes.append(types.Part.from_function_response(name=fc.name, response={"resultado": res}))
-                    contents.append(types.Content(role="user", parts=partes))
-            except Exception:
-                pass
-        st.markdown(respuesta)
+    try:
+        for _ in range(5):
+            resp = None
+            for modelo in MODELOS_IA:
+                try:
+                    resp = client.models.generate_content(model=modelo, contents=contents, config=config)
+                    break
+                except Exception:
+                    continue
+            if resp is None:
+                break
+            llamadas = resp.function_calls or []
+            if not llamadas:
+                respuesta = resp.text or respuesta
+                break
+            contents.append(resp.candidates[0].content)
+            partes = []
+            for fc in llamadas:
+                args = dict(fc.args or {})
+                try:
+                    res = (_preparar_accion(user, fc.name, args) if fc.name in ACCIONES_CON_CONFIRMACION
+                           else _ejecutar_lectura(user, fc.name, args))
+                except Exception:
+                    res = {"error": "No se pudo consultar."}
+                partes.append(types.Part.from_function_response(name=fc.name, response={"resultado": res}))
+            contents.append(types.Content(role="user", parts=partes))
+    except Exception:
+        pass
     hist.append({"rol": "model", "texto": respuesta})
+
+
+def _mensajes(hist, ultimos=None):
+    for m in (hist[-ultimos:] if ultimos else hist):
+        with st.chat_message("user" if m["rol"] == "user" else "assistant", avatar="👤" if m["rol"] == "user" else "🤖"):
+            st.markdown(m["texto"])
+
+
+def _confirmacion(user, key):
+    acc = st.session_state.get("accion_ia")
+    if not acc:
+        return
+    hist = st.session_state.setdefault("chat_ia", [])
+    with st.container(border=True):
+        st.markdown(f"**¿Confirmas?** {acc['texto']}")
+        c1, c2 = st.columns(2)
+        if c1.button("✅ Confirmar", type="primary", use_container_width=True, key=f"ia_ok_{key}"):
+            try:
+                _confirmar_accion(user, acc)
+                hist.append({"rol": "model", "texto": f"✅ Listo: {acc['texto']}."})
+                st.toast("✅ Hecho")
+            except Exception:
+                hist.append({"rol": "model", "texto": "❌ No se pudo guardar. Intenta de nuevo."})
+            st.session_state.accion_ia = None
+            st.rerun()
+        if c2.button("❌ Cancelar", use_container_width=True, key=f"ia_no_{key}"):
+            hist.append({"rol": "model", "texto": "Cancelado, no hice ningún cambio."})
+            st.session_state.accion_ia = None
+            st.rerun()
+
+
+def _despues_de_responder():
     destino = st.session_state.pop("ir_a_pendiente", None)
     if destino:
         ir(destino)
-    if st.session_state.get("accion_ia"):
+    st.rerun()
+
+
+def _ejemplos(user):
+    return ("“¿Quién me debe esta semana?”, “Mauricio me dio 700”, “Aprueba los pagos pendientes”"
+            if user["rol"] == "admin" else "“¿Cuánto debo?”, “Registra que pagué 500”, “La camioneta hace un ruido raro”")
+
+
+def pagina_asistente(user=None):
+    user = user or st.session_state.user
+    st.header("🤖 Asistente")
+    if not _clave_ia():
+        st.warning("El asistente aún no está activado.")
+        if user["rol"] == "admin":
+            st.caption("Agrega GEMINI_API_KEY en los Secrets de Streamlit para activarlo.")
+        return
+    hist = st.session_state.setdefault("chat_ia", [])
+    if not hist:
+        st.caption(f"Pregúntame o pídeme algo. Por ejemplo: {_ejemplos(user)}")
+    _mensajes(hist)
+    _confirmacion(user, "pag")
+    pregunta = st.chat_input("Escribe aquí...")
+    if hist and st.button("🧹 Nueva conversación", key="ia_reset"):
+        st.session_state.chat_ia, st.session_state.accion_ia = [], None
         st.rerun()
+    if pregunta:
+        with st.spinner("Pensando..."):
+            _responder(user, pregunta)
+        _despues_de_responder()
+
+
+def burbuja_asistente(user):
+    """Botón flotante redondo 🤖 que abre el chat desde cualquier sección."""
+    if not _clave_ia() or st.session_state.get("pagina") == "🤖 Asistente":
+        return
+    hist = st.session_state.setdefault("chat_ia", [])
+    with st.container(key="burbuja"):
+        with st.popover("🤖", use_container_width=False):
+            st.markdown("**🤖 Asistente**")
+            if not hist:
+                st.caption(f"Pregúntame o pídeme algo. Por ejemplo: {_ejemplos(user)}")
+            _mensajes(hist, ultimos=8)
+            _confirmacion(user, "bur")
+            with st.form("form_burbuja", clear_on_submit=True, border=False):
+                c1, c2 = st.columns([5, 1], vertical_alignment="bottom")
+                texto = c1.text_input("Mensaje", placeholder="Escribe aquí...", label_visibility="collapsed")
+                enviar = c2.form_submit_button("➤", type="primary", use_container_width=True)
+            if enviar and texto.strip():
+                with st.spinner("Pensando..."):
+                    _responder(user, texto.strip())
+                _despues_de_responder()
+            if hist and st.button("🧹 Nueva conversación", key="ia_reset_bur", use_container_width=True):
+                st.session_state.chat_ia, st.session_state.accion_ia = [], None
+                st.rerun()
 
 
 # ---------------------------------------------------------------- main
@@ -1693,5 +1748,6 @@ def main():
             fn(user)
         else:
             fn()
+    burbuja_asistente(user)
 
 main()
