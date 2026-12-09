@@ -127,6 +127,25 @@ h1, h2, h1 span, h2 span, [data-testid="stHeading"] h1, [data-testid="stHeading"
   [data-testid="stDataFrame"] { font-size:.85rem; }
   .st-key-cal button { min-height:42px; } .st-key-cal button p { font-size:.8rem; }
 }
+
+.st-key-tiles-admin [data-testid="stHorizontalBlock"], .st-key-tiles-chofer [data-testid="stHorizontalBlock"],
+.st-key-top [data-testid="stHorizontalBlock"] { flex-wrap:nowrap !important; gap:10px !important; }
+[class*="st-key-tiles-"] [data-testid="stColumn"], .st-key-top [data-testid="stColumn"] { min-width:0 !important; }
+[class*="st-key-tiles-"] button { min-height:96px !important; border-radius:18px !important;
+  background:linear-gradient(145deg,#22305c,#18213A) !important; border:1px solid #2f3f72 !important;
+  box-shadow:0 6px 16px rgba(0,0,0,.25); }
+[class*="st-key-tiles-"] button p { font-size:1rem !important; font-weight:800; line-height:1.25; white-space:pre-line; }
+[class*="st-key-tiles-"] button:active { transform:scale(.97); }
+@media (max-width:700px) {
+  [data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"], [data-testid="stExpandSidebarButton"] { display:none !important; }
+  .st-key-nav { position:fixed; left:0; right:0; bottom:0; z-index:1000; padding:8px 8px calc(8px + env(safe-area-inset-bottom));
+    background:rgba(14,20,36,.96); backdrop-filter:blur(8px); border-top:1px solid #2f3f72; }
+  .st-key-nav [data-testid="stButtonGroup"] { flex-wrap:nowrap !important; overflow-x:auto; scrollbar-width:none; }
+  .st-key-nav [data-testid="stButtonGroup"]::-webkit-scrollbar { display:none; }
+  .st-key-nav button { white-space:nowrap; flex:0 0 auto; }
+  [data-testid="stMain"] .block-container { padding-bottom:7rem !important; }
+  [class*="st-key-tiles-"] button { min-height:84px !important; }
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -191,6 +210,9 @@ input, textarea, [data-baseweb="select"] > div, [data-baseweb="input"] { backgro
 .tc-alert { color:#8a5a00 !important; }
 .footer { color:#8a93b0; }
 .topbar { color:#1c2440 !important; }
+[class*="st-key-tiles-"] button { background:#ffffff !important; border-color:#e2e6f0 !important; color:#1c2440 !important;
+  box-shadow:0 6px 16px rgba(30,40,80,.08); }
+@media (max-width:700px) { .st-key-nav { background:rgba(255,255,255,.97) !important; border-top-color:#e2e6f0 !important; } }
 </style>""", unsafe_allow_html=True)
 
 
@@ -458,6 +480,22 @@ def pantalla_login():
 
 
 # ---------------------------------------------------------------- vistas admin
+def ir(pagina: str):
+    st.session_state.pagina = pagina
+    st.session_state.pop("cal_dia", None)
+    st.rerun()
+
+
+def accesos(items, key):
+    """Botones grandes de acceso rápido, 2 por fila (también en celular)."""
+    with st.container(key=f"tiles-{key}"):
+        for i in range(0, len(items), 2):
+            cols = st.columns(2)
+            for col, (icono, texto, destino) in zip(cols, items[i:i + 2]):
+                if col.button(f"{icono}\n\n{texto}", key=f"t-{key}-{i}-{destino}", use_container_width=True):
+                    ir(destino)
+
+
 def admin_resumen():
     nombre = st.session_state.user["nombre"].split()[0]
     st.markdown(f'''<div class="hero small"><div class="hero-badge">PANEL DE ADMINISTRADOR</div>
@@ -469,6 +507,11 @@ def admin_resumen():
     fallas = rows(q("fallas").select("id").eq("estado", "abierta").execute())
     saldos = {cid: saldo_chofer(cid) for cid in {c["chofer_id"] for c in cams if c.get("chofer_id")}}
     por_cobrar = sum(v for v in saldos.values() if v > 0)
+
+    accesos([("💵", "Registrar pago", "💵 Pagos"),
+             ("✅", f"Aprobar pagos ({len(pend)})", "💵 Pagos"),
+             ("🔧", f"Fallas ({len(fallas)})", "🔧 Fallas"),
+             ("🗂️", "Documentos", "🗂️ Documentos")], "admin")
 
     a, b, c, d = st.columns(4)
     a.metric("🚐 Camionetas", len(cams))
@@ -671,6 +714,26 @@ def admin_pagos():
     st.header("💵 Pagos")
     nombres = {u["id"]: u["nombre"] for u in usuarios()}
     cams = {c["id"]: c["nombre"] for c in camionetas()}
+    ok = st.session_state.pop("pago_admin_ok", None)
+    if ok:
+        st.markdown(f'<div class="pago-ok"><div class="chk">✅</div><div><b>¡Pago guardado!</b>{esc(ok)}</div></div>',
+                    unsafe_allow_html=True)
+    with st.expander("➕ Registrar pago", expanded=True):
+        choferes = {u["nombre"]: u["id"] for u in usuarios("chofer")}
+        if choferes:
+            with st.form("pago_admin", clear_on_submit=True):
+                quien = st.selectbox("Chofer", list(choferes))
+                n = selector_semana("Semana que paga", key="sem_pago_admin")
+                monto = st.number_input("Monto", min_value=0.0, step=100.0)
+                nota = st.text_input("Nota")
+                if st.form_submit_button("✅ Guardar pago", type="primary", use_container_width=True) and monto > 0:
+                    cam = next((c["id"] for c in camionetas() if c.get("chofer_id") == choferes[quien]), None)
+                    q("pagos").insert({"chofer_id": choferes[quien], "camioneta_id": cam, "monto": monto,
+                                       "semana": inicio_semana(n).isoformat(),
+                                       "nota": nota, "estado": "aprobado"}).execute()
+                    st.session_state.pago_admin_ok = f"{money(monto)} de {quien} · Semana {n}"
+                    st.rerun()
+
 
     pend = rows(q("pagos").select("*").eq("estado", "pendiente").order("creado").execute())
     st.subheader(f"Por aprobar ({len(pend)})")
@@ -688,22 +751,6 @@ def admin_pagos():
             if c2.button("❌ Rechazar", key=f"re_{p['id']}"):
                 q("pagos").update({"estado": "rechazado"}).eq("id", p["id"]).execute()
                 st.rerun()
-
-    with st.expander("➕ Registrar pago (lo capturo yo)"):
-        choferes = {u["nombre"]: u["id"] for u in usuarios("chofer")}
-        if choferes:
-            with st.form("pago_admin", clear_on_submit=True):
-                quien = st.selectbox("Chofer", list(choferes))
-                n = selector_semana("Semana que paga", key="sem_pago_admin")
-                monto = st.number_input("Monto", min_value=0.0, step=100.0)
-                nota = st.text_input("Nota")
-                if st.form_submit_button("Guardar") and monto > 0:
-                    cam = next((c["id"] for c in camionetas() if c.get("chofer_id") == choferes[quien]), None)
-                    q("pagos").insert({"chofer_id": choferes[quien], "camioneta_id": cam, "monto": monto,
-                                       "semana": inicio_semana(n).isoformat(),
-                                       "nota": nota, "estado": "aprobado"}).execute()
-                    st.success("Pago registrado.")
-                    st.rerun()
 
     st.subheader("Historial")
     hist = rows(q("pagos").select("*").neq("estado", "pendiente").order("creado", desc=True).limit(200).execute())
@@ -781,6 +828,8 @@ def chofer_inicio(user):
     cam = rows(q("camionetas").select("*").eq("chofer_id", user["id"]).execute())
     saldo = saldo_chofer(user["id"])
     st.metric("Debes" if saldo > 0 else "Saldo a favor", money(abs(saldo)))
+    accesos([("💵", "Pagar", "📅 Mis pagos"), ("📄", "Mi póliza", "🗂️ Documentos"),
+             ("🔧", "Reportar falla", "🔧 Reportar falla"), ("🪪", "Mi licencia", "🗂️ Documentos")], "chofer")
     if cam:
         c = cam[0]
         with st.container(border=True):
@@ -1148,15 +1197,17 @@ def main():
 
     with st.sidebar:
         reloj()
-        boton_tema()
         st.markdown(f"**{user['nombre']}**")
         st.caption("Administrador" if user["rol"] == "admin" else "Chofer")
 
     # barra superior: usuario + salir (visible también en celular)
-    t1, t2 = st.columns([3, 1], vertical_alignment="center")
+    with st.container(key="top"):
+        t1, t0, t2 = st.columns([3, 1, 1.3], vertical_alignment="center")
     t1.markdown(f"<div class='topbar'>👤 <b>{esc(user['nombre'].split()[0])}</b> · "
-                f"{'Admin' if user['rol'] == 'admin' else 'Chofer'}</div>", unsafe_allow_html=True)
-    if t2.button("Salir ↩", use_container_width=True, key="salir"):
+                f"{ahora():%H:%M}</div>", unsafe_allow_html=True)
+    with t0:
+        st.toggle("🌙", key="oscuro")
+    if t2.button("Salir", use_container_width=True, key="salir"):
         st.session_state.clear()
         st.rerun()
 
